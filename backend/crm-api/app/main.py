@@ -337,7 +337,9 @@ def check_contact_write(db: Session, data: dict[str, Any], user: User, item: Con
     if item and user.role == "User" and item.owner_id != user.id: raise HTTPException(404, "Contact not found.")
     if item and user.role == "User" and owner_id != item.owner_id: raise HTTPException(403, "Users cannot reassign contacts.")
     email = str(data.get("email") or "").strip().lower() or None
-    query = select(Contact).where(Contact.id != (item.id if item else ""), or_(Contact.email == email if email else False, (func_lower(Contact.full_name) == name.lower()) & (Contact.account_id == account.id) & (Contact.reports_to_id == manager_id)))
+    query = select(Contact).where(or_(Contact.email == email if email else False, (func_lower(Contact.full_name) == name.lower()) & (Contact.account_id == account.id) & (Contact.reports_to_id == manager_id)))
+    if item:
+        query = query.where(Contact.id != item.id)
     duplicate = db.scalar(query)
     if duplicate and not data.get("allowPossibleDuplicate"): raise HTTPException(409, detail={"duplicateWarning": True, "error": "A contact with the same email or same name under this manager already exists. Save it anyway?"})
     return account, owner, manager_id, email, duplicate is not None
