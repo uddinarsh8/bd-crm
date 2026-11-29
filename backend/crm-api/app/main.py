@@ -391,7 +391,7 @@ def activities(contactId: str | None = None, user: User = Depends(caller), db: S
     query = select(Activity).options(joinedload(Activity.contact), joinedload(Activity.logged_by)).order_by(Activity.occurred_at.desc())
     allowed = None
     if user.role == "User":
-        allowed = {c.id for c in db.scalars(select(Contact.id).where(Contact.owner_id == user.id)).all()}
+        allowed = set(db.scalars(select(Contact.id).where(Contact.owner_id == user.id)).all())
         query = query.where(or_(Activity.contact_id.in_(allowed or ["00000000-0000-0000-0000-000000000000"]), Activity.related_contact_ids.overlap(list(allowed))))
     if contactId: query = query.where(or_(Activity.contact_id == contactId, Activity.related_contact_ids.contains([contactId])))
     return [activity_view(a, allowed) for a in db.scalars(query).unique().all()]
