@@ -96,13 +96,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const notify = (message: string, tone: 'success' | 'error' | 'info' = 'success') => {
     const id = Date.now(); setNotice({ id, message, tone }); window.setTimeout(() => setNotice(current => current?.id === id ? null : current), 3600);
   };
-  const [accounts, setAccounts] = useSavedState<Account[]>('accounts', seed.accounts);
-  const [users, setUsers] = useSavedState<DemoUserRecord[]>('users', DEMO_USERS.map((user, index) => ({ ...user, id: `usr-${index + 1}`, isActive: true })));
-  const [contacts, setContacts] = useSavedState<Contact[]>('contacts', seed.contacts);
-  const [activities, setActivities] = useSavedState<Activity[]>('activities', seed.activities);
-  const [tasks, setTasks] = useSavedState<TaskItem[]>('tasks', seed.tasks);
-  const [requirements, setRequirements] = useSavedState<Requirement[]>('requirements', seed.requirements);
-  const [auditEntries, setAuditEntries] = useSavedState<AuditEntry[]>('audit', seed.auditLog);
+  const [accounts, setAccounts] = useSavedState<Account[]>('accounts', apiEnabled ? [] : seed.accounts);
+  const [users, setUsers] = useSavedState<DemoUserRecord[]>('users', apiEnabled ? [] : DEMO_USERS.map((user, index) => ({ ...user, id: `usr-${index + 1}`, isActive: true })));
+  const [contacts, setContacts] = useSavedState<Contact[]>('contacts', apiEnabled ? [] : seed.contacts);
+  const [activities, setActivities] = useSavedState<Activity[]>('activities', apiEnabled ? [] : seed.activities);
+  const [tasks, setTasks] = useSavedState<TaskItem[]>('tasks', apiEnabled ? [] : seed.tasks);
+  const [requirements, setRequirements] = useSavedState<Requirement[]>('requirements', apiEnabled ? [] : seed.requirements);
+  const [auditEntries, setAuditEntries] = useSavedState<AuditEntry[]>('audit', apiEnabled ? [] : seed.auditLog);
   const [lookups, setLookups] = useState(DEFAULT_LOOKUPS);
   const [recentContactIds, setRecentContactIds] = useSavedState<string[]>('recentContacts', []);
 
@@ -153,8 +153,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!apiEnabled || !sessionStorage.getItem(apiTokenKey)) return;
     void refreshFromApi().catch(() => undefined);
-    const timer = window.setInterval(() => void refreshFromApi().catch(() => undefined), 30000);
-    return () => window.clearInterval(timer);
+    let lastInteraction = Date.now();
+    const markActive = () => { lastInteraction = Date.now(); };
+    window.addEventListener('pointerdown', markActive, { passive: true });
+    window.addEventListener('keydown', markActive);
+    window.addEventListener('touchstart', markActive, { passive: true });
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && Date.now() - lastInteraction < 5 * 60_000) void refreshFromApi().catch(() => undefined);
+    }, 60000);
+    return () => { window.clearInterval(timer); window.removeEventListener('pointerdown', markActive); window.removeEventListener('keydown', markActive); window.removeEventListener('touchstart', markActive); };
   }, [role]);
 
   const addAudit = (entry: Omit<AuditEntry, 'id' | 'user' | 'timestamp'>) => setAuditEntries(previous => [{

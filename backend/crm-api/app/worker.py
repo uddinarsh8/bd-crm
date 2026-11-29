@@ -29,18 +29,37 @@ def run_daily_task_reminders(db, today):
     for task in tasks:
         by_owner.setdefault(task.owner_id, []).append(task)
 
+    start_of_today_utc = datetime.combine(today, time.min, tzinfo=INDIA).astimezone(timezone.utc)
+    recent_activities = db.scalars(
+        select(Activity)
+        .where(Activity.occurred_at >= start_of_today_utc, Activity.occurred_at < end_of_today_utc)
+        .order_by(Activity.logged_by_id, Activity.occurred_at.desc())
+    ).all()
+    activities_by_owner = {}
+    for activity in recent_activities:
+        if activity.logged_by_id:
+            activities_by_owner.setdefault(activity.logged_by_id, []).append(activity)
+
     sent = 0
-    for owner_id, owner_tasks in by_owner.items():
+    for owner_id in set(by_owner) | set(activities_by_owner):
+        owner_tasks = by_owner.get(owner_id, [])
+        owner_activities = activities_by_owner.get(owner_id, [])
         run_kind = f"daily-tasks:{owner_id}"
         if db.scalar(select(NotificationRun.id).where(NotificationRun.kind == run_kind, NotificationRun.run_date == today)):
             continue
         owner = db.get(User, owner_id)
         if not owner or not owner.is_active:
             continue
-        lines = [f"- {task.title} — due {task.due_at.astimezone(INDIA).date().isoformat()} (contact: {task.contact.full_name})" for task in owner_tasks]
-        body = "Your BD CRM follow-ups due today or overdue:\n\n" + "\n".join(lines) + "\n\nOpen BD CRM to update or complete these tasks."
+        task_lines = [f"- {task.title} — due {task.due_at.astimezone(INDIA).date().isoformat()} (contact: {task.contact.full_name})" for task in owner_tasks]
+        activity_lines = [f"- {activity.type}: {activity.summary} (contact: {activity.contact.full_name})" for activity in owner_activities]
+        sections = []
+        if task_lines:
+            sections.append("Follow-ups due today or overdue:\n" + "\n".join(task_lines))
+        if activity_lines:
+            sections.append("Activities logged today:\n" + "\n".join(activity_lines))
+        body = "Your BD CRM daily summary:\n\n" + "\n\n".join(sections) + "\n\nOpen BD CRM to review your work."
         try:
-            if send_email(owner.email, "Your BD CRM follow-ups", body):
+            if send_email(owner.email, "Your BD CRM daily summary", body):
                 db.add(NotificationRun(kind=run_kind, run_date=today)); db.commit(); sent += 1
         except Exception:
             db.rollback()

@@ -742,6 +742,12 @@ def notification_recipients(user: User = Depends(require_roles("Administrator"))
     item = db.get(NotificationSetting, 1); return {"emails": (item.weekly_report_recipients if item else "").replace(";", ",").replace("\n", ",").split(",") if item else []}
 
 
+@app.get("/api/admin/notification-status")
+def notification_status(user: User = Depends(require_roles("Administrator"))):
+    configured = bool(settings.smtp_host and settings.smtp_from)
+    return {"emailConfigured": configured, "dailySummary": "09:00 Asia/Kolkata", "weeklySummary": "Monday 09:00 Asia/Kolkata", "providerReady": configured}
+
+
 @app.put("/api/admin/notification-recipients")
 def set_notification_recipients(data: dict[str, Any], user: User = Depends(require_roles("Administrator")), db: Session = Depends(get_db)):
     emails = list(dict.fromkeys(str(email).strip().lower() for email in data.get("emails", []) if str(email).strip()))
@@ -849,13 +855,14 @@ def import_contacts(data: dict[str, Any], user: User = Depends(require_roles("Ad
 
 @app.get("/api/reports/dashboard")
 def reports_dashboard(user: User = Depends(caller), db: Session = Depends(get_db)):
-    cs = visible_contacts(db, user); ids = {c.id for c in cs}; now = datetime.now(timezone.utc); today = now.date()
+    india = ZoneInfo("Asia/Kolkata"); now = datetime.now(timezone.utc); today = now.astimezone(india).date()
+    cs = visible_contacts(db, user); ids = {c.id for c in cs}
     acts = db.scalars(select(Activity).options(joinedload(Activity.contact), joinedload(Activity.logged_by)).where(Activity.contact_id.in_(ids or ["00000000-0000-0000-0000-000000000000"]) | Activity.related_contact_ids.overlap(list(ids))).order_by(Activity.occurred_at.desc())).unique().all()
     ts = db.scalars(select(FollowUpTask).options(joinedload(FollowUpTask.contact), joinedload(FollowUpTask.owner))).all(); ts = [t for t in ts if (user.role != "User" or t.owner_id == user.id)]
     rs = db.scalars(select(Requirement).options(joinedload(Requirement.contact), joinedload(Requirement.account), joinedload(Requirement.positions))).unique().all(); rs = [r for r in rs if user.role != "User" or r.contact_id in ids]
-    week_start = today - timedelta(days=6); start_week = datetime.combine(week_start, datetime.min.time(), timezone.utc); end_today = datetime.combine(today + timedelta(days=1), datetime.min.time(), timezone.utc)
+    week_start = today - timedelta(days=6); start_week = datetime.combine(week_start, datetime.min.time(), india).astimezone(timezone.utc); end_today = datetime.combine(today + timedelta(days=1), datetime.min.time(), india).astimezone(timezone.utc)
     week = [a for a in acts if start_week <= a.occurred_at < end_today]
-    overdue = [t for t in ts if t.status != "Completed" and t.due_at.date() < today]
+    overdue = [t for t in ts if t.status != "Completed" and t.due_at.astimezone(india).date() < today]
     open_rs = [r for r in rs if r.status not in ("Closed Won", "Closed Lost")]
     quiet = [c for c in cs if not c.last_activity_at or c.last_activity_at < now - timedelta(days=30)]
     by_person = {}
@@ -872,8 +879,8 @@ def reports_dashboard(user: User = Depends(caller), db: Session = Depends(get_db
     for c in cs:
         missing = [label for condition, label in [(not c.email, "Email"), (not c.designation, "Designation"), (not c.practice, "Practice"), (not c.owner_id, "Owner")] if condition]
         if missing: by_quality.append({"id": c.id, "fullName": c.full_name, "missing": missing})
-    max_date = max([a.occurred_at for a in acts if a.occurred_at.date() <= today] + [r.date_received for r in rs if r.date_received.date() <= today], default=None)
-    return {"generatedAt": jsonable(now), "weekStart": week_start.isoformat(), "today": today.isoformat(), "latestRecordAt": jsonable(max_date), "summary": {"mappedContacts": len(cs), "meetingsHeld": sum(a.type.startswith("Meeting") and a.occurred_at.date() <= today for a in acts), "openRequirements": len(open_rs), "openPositions": sum(r.positions_requested for r in open_rs), "overdueFollowUps": len(overdue)}, "relationshipDistribution": ratings, "dataQuality": None if user.role == "User" else {"contactsReviewed": len(cs), "contactsWithGaps": len(by_quality), "completenessPercent": round((len(cs) - len(by_quality)) / len(cs) * 100, 1) if cs else 100, "records": by_quality}, "pipeline": pipeline, "activityByPerson": list(by_person.values()), "weekActivities": [{"id": a.id, "contactId": a.contact_id, "date": a.occurred_at.date().isoformat(), "loggedBy": a.logged_by.full_name if a.logged_by else "CRM user", "type": a.type, "outcome": a.outcome} for a in week], "overdueTasks": [{"id": t.id, "contactId": t.contact_id, "contact": t.contact.full_name, "title": t.title, "owner": t.owner.full_name, "dueDate": t.due_at.date().isoformat()} for t in overdue], "requirementsByStatus": rstatuses, "openRequirementsList": [{"id": r.id, "roleTitle": r.role_title, "positions": r.positions_requested, "status": r.status} for r in open_rs], "quietContacts": [{"id": c.id, "fullName": c.full_name, "designation": c.designation, "owner": c.owner.full_name if c.owner else "Unassigned", "lastActivityAt": jsonable(c.last_activity_at.date()) if c.last_activity_at else None} for c in quiet], "hierarchy": [{"id": c.id, "fullName": c.full_name, "designation": c.designation, "relationshipRating": c.relationship_rating, "reportsToId": c.reports_to_id, "reportsTo": c.reports_to.full_name if c.reports_to else None} for c in cs]}
+    max_date = max([a.occurred_at for a in acts if a.occurred_at.astimezone(india).date() <= today] + [r.date_received for r in rs if r.date_received.astimezone(india).date() <= today], default=None)
+    return {"generatedAt": jsonable(now), "weekStart": week_start.isoformat(), "today": today.isoformat(), "latestRecordAt": jsonable(max_date), "summary": {"mappedContacts": len(cs), "meetingsHeld": sum(a.type.startswith("Meeting") and a.occurred_at.astimezone(india).date() <= today for a in acts), "openRequirements": len(open_rs), "openPositions": sum(r.positions_requested for r in open_rs), "overdueFollowUps": len(overdue)}, "relationshipDistribution": ratings, "dataQuality": None if user.role == "User" else {"contactsReviewed": len(cs), "contactsWithGaps": len(by_quality), "completenessPercent": round((len(cs) - len(by_quality)) / len(cs) * 100, 1) if cs else 100, "records": by_quality}, "pipeline": pipeline, "activityByPerson": list(by_person.values()), "weekActivities": [{"id": a.id, "contactId": a.contact_id, "date": a.occurred_at.astimezone(india).date().isoformat(), "loggedBy": a.logged_by.full_name if a.logged_by else "CRM user", "type": a.type, "outcome": a.outcome} for a in week], "overdueTasks": [{"id": t.id, "contactId": t.contact_id, "contact": t.contact.full_name, "title": t.title, "owner": t.owner.full_name, "dueDate": t.due_at.astimezone(india).date().isoformat()} for t in overdue], "requirementsByStatus": rstatuses, "openRequirementsList": [{"id": r.id, "roleTitle": r.role_title, "positions": r.positions_requested, "status": r.status} for r in open_rs], "quietContacts": [{"id": c.id, "fullName": c.full_name, "designation": c.designation, "owner": c.owner.full_name if c.owner else "Unassigned", "lastActivityAt": jsonable(c.last_activity_at.astimezone(india).date()) if c.last_activity_at else None} for c in quiet], "hierarchy": [{"id": c.id, "fullName": c.full_name, "designation": c.designation, "relationshipRating": c.relationship_rating, "reportsToId": c.reports_to_id, "reportsTo": c.reports_to.full_name if c.reports_to else None} for c in cs]}
 
 
 def csv_response(filename: str, headers: list[str], rows: list[list[Any]], db: Session, user: User):
