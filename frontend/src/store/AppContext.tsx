@@ -41,6 +41,37 @@ const NAMES: Record<Role, string> = { Administrator: 'Asha Verma', 'BD Lead': 'R
 const STORAGE_PREFIX = 'bdcrm-demo-v2:';
 const DEFAULT_LOOKUPS: Record<string, string[]> = { Location: LOCATIONS, RelationshipRating: RELATIONSHIP_STATUSES, ActivityType: INTERACTION_TYPES, ActivityOutcome: OUTCOMES, RequirementStatus: REQ_STATUSES };
 
+function cleanLegacyDemoData() {
+  if (apiEnabled || typeof window === 'undefined') return;
+  const marker = `${STORAGE_PREFIX}qa-cleanup-v1`;
+  try {
+    if (localStorage.getItem(marker)) return;
+    const read = (key: string): any[] => { try { const value = localStorage.getItem(STORAGE_PREFIX + key); const parsed = value ? JSON.parse(value) : null; return Array.isArray(parsed) ? parsed : []; } catch { return []; } };
+    const write = (key: string, value: any[]) => { if (localStorage.getItem(STORAGE_PREFIX + key)) localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value)); };
+    const badAccount = (value: unknown) => /^test\s*qa\s*account$/i.test(String(value ?? '').trim());
+    const badPerson = (value: unknown) => /^qa\s*test\s*person$/i.test(String(value ?? '').trim());
+    const accountRows = read('accounts').filter(row => !badAccount(row.name));
+    const contactRows = read('contacts').filter(row => !badPerson(row.fullName) && !badAccount(row.account)).map(row => ({ ...row, annualTarget: Number(row.annualTarget) > 0 ? Number(row.annualTarget) : 150000 }));
+    const preferred = (row: any) => row.stakeholderId === 'SH-0001' || row.id === 'c1' ? 2 : row.relationshipStatus === 'Hot' ? 1 : 0;
+    const seen = new Map<string, any>(); const idMap = new Map<string, string>(); const cleanContacts: any[] = [];
+    for (const row of contactRows) {
+      const key = `${String(row.account ?? '').trim().toLowerCase()}|${String(row.fullName ?? '').trim().toLowerCase()}`;
+      const prior = seen.get(key);
+      if (!prior) { seen.set(key, row); cleanContacts.push(row); idMap.set(String(row.id), String(row.id)); continue; }
+      if (preferred(row) > preferred(prior)) { const index = cleanContacts.indexOf(prior); cleanContacts[index] = row; seen.set(key, row); idMap.set(String(prior.id), String(row.id)); }
+      else idMap.set(String(row.id), String(prior.id));
+    }
+    const validIds = new Set(cleanContacts.map(row => String(row.id)));
+    const activities = read('activities').filter(row => !/qa\s*test/i.test(String(row.summary ?? ''))).map(row => ({ ...row, contactIds: (row.contactIds ?? []).map((id: unknown) => idMap.get(String(id)) ?? String(id)).filter((id: string) => validIds.has(id)) })).filter(row => row.contactIds.length > 0);
+    const tasks = read('tasks').map(row => ({ ...row, contactId: idMap.get(String(row.contactId)) ?? String(row.contactId) })).filter(row => validIds.has(row.contactId) && !/qa\s*test/i.test(String(row.title ?? '')));
+    const requirements = read('requirements').filter(row => !badAccount(row.account) && !badPerson(row.raisedBy)).map(row => ({ ...row, raisedByContactId: idMap.get(String(row.raisedByContactId)) ?? row.raisedByContactId, positionsData: (row.positionsData ?? []).map((position: any) => /qa\s*candidate|test\s*candidate/i.test(String(position.candidateName ?? '')) ? { ...position, candidateName: '', status: 'Open', joiningDate: '' } : position) }));
+    const audit = read('audit').filter(row => !/test\s*qa\s*account|qa\s*test\s*person|qa\s*candidate/i.test(JSON.stringify(row)));
+    write('accounts', accountRows); write('contacts', cleanContacts); write('activities', activities); write('tasks', tasks); write('requirements', requirements); write('audit', audit);
+    localStorage.setItem(marker, 'done');
+  } catch { /* Keep CRM usable if browser storage is unavailable. */ }
+}
+cleanLegacyDemoData();
+
 function useSavedState<T>(key: string, initialValue: T) {
   const [value, setValue] = useState<T>(() => {
     if (apiEnabled) return initialValue;

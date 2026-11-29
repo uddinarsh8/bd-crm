@@ -60,7 +60,7 @@ export default function Login() {
       <div className="login-story-copy"><span className="login-kicker"><i/> BUSINESS DEVELOPMENT WORKSPACE</span><h1>Every relationship.<br/><em>Moving forward.</em></h1><p>Keep account intelligence, stakeholder conversations, and hiring opportunities connected in one clear workspace.</p>
         <div className="login-story-points"><div><UsersRound size={17}/><span><b>Know your network</b><small>See the people behind every account.</small></span></div><div><BriefcaseBusiness size={17}/><span><b>Move work forward</b><small>Track meetings, follow-ups, and open roles.</small></span></div></div>
       </div>
-      <div className="login-story-footer"><ShieldCheck size={15}/> Secure access for your BD team <i/> Built for focused follow-through</div>
+      <div className="login-story-footer"><ShieldCheck size={15}/>{apiEnabled ? 'Secure access for your BD team' : 'Interactive demo for your BD team'} <i/> Built for focused follow-through</div>
     </section>
     <section className="login-panel"><form className="login-form" onSubmit={submit}>
       <div className="login-identity"><span className="login-user-icon"><UserRound size={31} strokeWidth={1.65}/></span><span className="login-eyebrow">BD CRM · RELATIONSHIP DESK</span><h2>{heading}</h2><p>{mode === 'login' ? 'Sign in to continue to your relationship desk.' : mode === 'forgot' ? 'Enter your work email and we’ll send a secure reset link.' : mode === 'reset' ? 'Create a new password for your account.' : 'Set a new password to secure your account.'}</p></div>
