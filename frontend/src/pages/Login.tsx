@@ -38,7 +38,7 @@ export default function Login() {
       } else if (apiEnabled) {
         const response = await apiRequest<LoginResponse>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
         sessionStorage.setItem(apiTokenKey, response.accessToken); sessionStorage.setItem('bdcrm-api-role', uiRole(response.user.role)); sessionStorage.setItem('bdcrm-api-name', response.user.fullName); setRole(uiRole(response.user.role));
-        if (!response.mustChangePassword) await refreshFromApi();
+        if (!response.mustChangePassword) await refreshFromApi(uiRole(response.user.role));
         if (response.mustChangePassword) setMode('change'); else nav('/');
       } else {
         const user = DEMO_USERS.find(item => item.email.toLowerCase() === email.toLowerCase());

@@ -29,7 +29,7 @@ interface Ctx {
   canAdmin: boolean;
   readOnly: boolean;
   apiMode: boolean;
-  refreshFromApi: () => Promise<void>;
+  refreshFromApi: (forRole?: Role) => Promise<void>;
   lookups: Record<string, string[]>;
   recentContactIds: string[];
   setRecentContactIds: React.Dispatch<React.SetStateAction<string[]>>;
@@ -106,8 +106,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [lookups, setLookups] = useState(DEFAULT_LOOKUPS);
   const [recentContactIds, setRecentContactIds] = useSavedState<string[]>('recentContacts', []);
 
-  const refreshFromApi = async () => {
+  const refreshFromApi = async (forRole: Role = role) => {
     if (!apiEnabled || !sessionStorage.getItem(apiTokenKey)) return;
+    // Marketing accounts only have access to the marketing workspace endpoints.
+    // Login calls this before React has rendered the updated role, so accept the
+    // authenticated role explicitly and avoid forbidden CRM list requests.
+    if (forRole === 'Marketing') {
+      setAccounts([]); setContacts([]); setActivities([]); setTasks([]); setRequirements([]);
+      setUsers([]); setRecentContactIds([]); setLookups(DEFAULT_LOOKUPS);
+      return;
+    }
     const [apiAccounts, apiContacts, apiActivities, apiTasks, apiRequirements, apiLookups, apiRecentContacts] = await Promise.all([
       apiRequest<Array<Record<string, unknown>>>('/api/accounts'), apiRequest<Array<Record<string, unknown>>>('/api/contacts'),
       apiRequest<Array<Record<string, unknown>>>('/api/activities'), apiRequest<Array<Record<string, unknown>>>('/api/tasks'),
@@ -136,7 +144,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       durationMonths: Number(row.contractMonths ?? 0), feePerHire: Number(row.feePerHire ?? 0), projectValue: Number(row.projectValue ?? 0), expectedMarginPercent: Number(row.expectedMarginPercent ?? 0),
       positionsData: ((row.positions as Array<Record<string, unknown>>) ?? []).map(position => ({ id: String(position.id), candidateName: String(position.candidateName ?? ''), status: String(position.status).replace('ProfilesShared', 'Profiles Shared') as PositionRecord['status'], joiningDate: String(position.joiningDate ?? ''), actualRateOrFee: Number(position.actualBillRateOrFee ?? 0), actualMarginPercent: Number(position.actualMarginPercent ?? 0) })), summary: String(row.summary ?? ''),
     })));
-    if (role === 'Administrator' || role === 'BD Lead') {
+    if (forRole === 'Administrator' || forRole === 'BD Lead') {
       const owners = await apiRequest<Array<Record<string, unknown>>>('/api/contacts/owners');
       setUsers(owners.map(owner => ({ id: String(owner.id), email: String(owner.email), name: String(owner.fullName), role: (owner.role === 'BDLead' ? 'BD Lead' : String(owner.role)) as Role, isActive: Boolean(owner.isActive) })));
     }
