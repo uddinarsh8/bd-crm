@@ -1,6 +1,4 @@
 from logging.config import fileConfig
-import os
-
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
@@ -11,7 +9,9 @@ from app.settings import settings
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
-config.set_main_option("sqlalchemy.url", os.getenv("DATABASE_URL", settings.database_url).replace("%", "%%"))
+# Read through Settings so provider-issued postgres:// URLs are normalized to
+# the psycopg v3 driver scheme used by both the API and Alembic.
+config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
 target_metadata = Base.metadata
 
 
