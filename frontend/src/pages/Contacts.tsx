@@ -25,7 +25,7 @@ export default function Contacts() {
   const [saveViewOpen, setSaveViewOpen] = useState(false);
   const [viewName, setViewName] = useState('');
   const [savedViews, setSavedViews] = useState<SavedView[]>(() => { if (apiEnabled) return []; try { const stored = JSON.parse(localStorage.getItem('bdcrm-saved-views') || '[]') as Array<string | SavedView>; return stored.filter((item): item is SavedView => typeof item !== 'string'); } catch { return []; } });
-  const [draft, setDraft] = useState({ fullName: '', designation: '', account: accounts[0]?.name || 'NTT DATA', vertical: '', reportsTo: '', orgLevel: '', location: 'Bangalore', email: '', phone: '', relationshipStatus: 'Cold' as RelationshipStatus, bdOwner: userName, routeViaVendor: false });
+  const [draft, setDraft] = useState({ fullName: '', designation: '', account: accounts[0]?.name || 'NTT DATA', vertical: '', reportsTo: '', orgLevel: '', location: 'Bangalore', email: '', phone: '', linkedinUrl: '', source: '', relationshipStatus: 'Cold' as RelationshipStatus, bdOwner: userName, routeViaVendor: false });
   const allowed = role === 'User' ? contacts.filter(contact => contact.bdOwner === userName) : contacts;
   useEffect(() => { if (apiEnabled) void apiRequest<SavedView[]>('/api/contact-views').then(setSavedViews).catch(error => setMessage(error instanceof Error ? error.message : 'Saved views could not be loaded.')); }, []);
   const today = new Date();
@@ -76,7 +76,7 @@ export default function Contacts() {
       const reportsToId = contacts.find(contact => contact.fullName === draft.reportsTo)?.id;
       if (!accountId) { setMessage('Choose an account that exists in the shared CRM.'); return; }
       try {
-        const payload = { accountId, fullName: draft.fullName, designation: draft.designation || null, practice: draft.vertical || null, location: draft.location, email: draft.email || null, phone: draft.phone || null, relationshipRating: draft.relationshipStatus, ownerId: users.find(user => user.name === draft.bdOwner)?.id ?? null, reportsToId: reportsToId || null, routeViaVendorManagement: draft.routeViaVendor, allowPossibleDuplicate };
+        const payload = { accountId, fullName: draft.fullName, designation: draft.designation || null, practice: draft.vertical || null, location: draft.location, email: draft.email || null, phone: draft.phone || null, linkedinUrl: draft.linkedinUrl || null, source: draft.source || null, relationshipRating: draft.relationshipStatus, ownerId: users.find(user => user.name === draft.bdOwner)?.id ?? null, reportsToId: reportsToId || null, routeViaVendorManagement: draft.routeViaVendor, allowPossibleDuplicate };
         try { await apiRequest('/api/contacts', { method: 'POST', body: JSON.stringify(payload) }); }
         catch (error) {
           if (!(error instanceof ApiError) || error.payload.duplicateWarning !== true || !window.confirm(error.message)) throw error;
@@ -97,7 +97,7 @@ export default function Contacts() {
     if (status === contact.relationshipStatus) return;
     if (apiEnabled) {
       try {
-        await apiRequest(`/api/contacts/${contact.id}`, { method: 'PATCH', body: JSON.stringify({ accountId: accounts.find(item => item.name === contact.account)?.id, fullName: contact.fullName, designation: contact.designation, practice: contact.vertical, location: contact.location, email: contact.email || null, phone: contact.phone || null, relationshipRating: status, ownerId: users.find(user => user.name === contact.bdOwner)?.id ?? null, reportsToId: contacts.find(item => item.fullName === contact.reportsTo)?.id ?? null, routeViaVendorManagement: contact.routeViaVendor, expectedAnnualValue: contact.expectedAnnualValue ?? null, annualTarget: contact.annualTarget ?? null }) });
+        await apiRequest(`/api/contacts/${contact.id}`, { method: 'PATCH', body: JSON.stringify({ accountId: accounts.find(item => item.name === contact.account)?.id, fullName: contact.fullName, designation: contact.designation, practice: contact.vertical, location: contact.location, email: contact.email || null, phone: contact.phone || null, linkedinUrl: contact.linkedinUrl || null, source: contact.source || null, relationshipRating: status, ownerId: users.find(user => user.name === contact.bdOwner)?.id ?? null, reportsToId: contacts.find(item => item.fullName === contact.reportsTo)?.id ?? null, routeViaVendorManagement: contact.routeViaVendor, expectedAnnualValue: contact.expectedAnnualValue ?? null, annualTarget: contact.annualTarget ?? null }) });
         await refreshFromApi();
       } catch (error) { window.alert(error instanceof Error ? error.message : 'Rating could not be saved.'); }
       return;
@@ -111,7 +111,7 @@ export default function Contacts() {
     if (apiEnabled) {
       const ownerId = users.find(user => user.name === owner)?.id;
       if (!ownerId) { window.alert('Create this team member in Administration before assigning contacts.'); return; }
-      try { await apiRequest(`/api/contacts/${contact.id}`, { method: 'PATCH', body: JSON.stringify({ accountId: accounts.find(item => item.name === contact.account)?.id, fullName: contact.fullName, designation: contact.designation, practice: contact.vertical, location: contact.location, email: contact.email || null, phone: contact.phone || null, relationshipRating: contact.relationshipStatus, ownerId, reportsToId: contacts.find(item => item.fullName === contact.reportsTo)?.id ?? null, routeViaVendorManagement: contact.routeViaVendor, expectedAnnualValue: contact.expectedAnnualValue ?? null, annualTarget: contact.annualTarget ?? null }) }); await refreshFromApi(); }
+      try { await apiRequest(`/api/contacts/${contact.id}`, { method: 'PATCH', body: JSON.stringify({ accountId: accounts.find(item => item.name === contact.account)?.id, fullName: contact.fullName, designation: contact.designation, practice: contact.vertical, location: contact.location, email: contact.email || null, phone: contact.phone || null, linkedinUrl: contact.linkedinUrl || null, source: contact.source || null, relationshipRating: contact.relationshipStatus, ownerId, reportsToId: contacts.find(item => item.fullName === contact.reportsTo)?.id ?? null, routeViaVendorManagement: contact.routeViaVendor, expectedAnnualValue: contact.expectedAnnualValue ?? null, annualTarget: contact.annualTarget ?? null }) }); await refreshFromApi(); }
       catch (error) { window.alert(error instanceof Error ? error.message : 'Owner could not be changed.'); }
       return;
     }
@@ -136,6 +136,8 @@ export default function Contacts() {
       <FancySelect className="input" required value={draft.location} onChange={event => setDraft({ ...draft, location: event.target.value })}>{locations.map(location => <option key={location}>{location}</option>)}</FancySelect>
       <input className="input" placeholder="Email" type="email" value={draft.email} onChange={event => setDraft({ ...draft, email: event.target.value })} />
       <input className="input" placeholder="Phone" value={draft.phone} onChange={event => setDraft({ ...draft, phone: event.target.value })} />
+      <input className="input" placeholder="LinkedIn profile URL" type="url" value={draft.linkedinUrl} onChange={event => setDraft({ ...draft, linkedinUrl: event.target.value })} />
+      <input className="input" placeholder="Lead source" value={draft.source} onChange={event => setDraft({ ...draft, source: event.target.value })} />
       <FancySelect className="input" value={draft.relationshipStatus} onChange={event => setDraft({ ...draft, relationshipStatus: event.target.value as RelationshipStatus })}>{ratings.map(status => <option key={status}>{status}</option>)}</FancySelect>
       <FancySelect className="input" value={draft.reportsTo} onChange={event => setDraft({ ...draft, reportsTo: event.target.value })}><option value="">Top of reporting branch</option>{contacts.map(contact => <option key={contact.id}>{contact.fullName}</option>)}</FancySelect>
       <FancySelect className="input" disabled={!(canAdmin || role === 'BD Lead')} value={draft.bdOwner} onChange={event => setDraft({ ...draft, bdOwner: event.target.value })}>{[...new Set(users.filter(user => user.isActive).map(user => user.name).concat(contacts.map(contact => contact.bdOwner), userName))].map(owner => <option key={owner}>{owner}</option>)}</FancySelect>

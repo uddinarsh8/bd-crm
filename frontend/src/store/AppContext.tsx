@@ -37,7 +37,7 @@ interface Ctx {
 
 const AppCtx = createContext<Ctx>(null as unknown as Ctx);
 export const useApp = () => useContext(AppCtx);
-const NAMES: Record<Role, string> = { Administrator: 'Asha Verma', 'BD Lead': 'Rohan Mehta', User: 'Priya Nair', Leader: 'Vikram Rao' };
+const NAMES: Record<Role, string> = { Administrator: 'Asha Verma', 'BD Lead': 'Rohan Mehta', User: 'Priya Nair', Leader: 'Vikram Rao', Marketing: 'Neha Kapoor' };
 const STORAGE_PREFIX = 'bdcrm-demo-v2:';
 const DEFAULT_LOOKUPS: Record<string, string[]> = { Location: LOCATIONS, RelationshipRating: RELATIONSHIP_STATUSES, ActivityType: INTERACTION_TYPES, ActivityOutcome: OUTCOMES, RequirementStatus: REQ_STATUSES };
 
@@ -84,11 +84,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ]);
     setLookups({ ...DEFAULT_LOOKUPS, ...apiLookups });
     setRecentContactIds(apiRecentContacts.map(item => item.id));
-    setAccounts(apiAccounts.map(row => ({ id: String(row.id), name: String(row.name), status: String(row.status), description: String(row.description ?? ''), createdAt: '' })));
+    setAccounts(apiAccounts.map(row => ({ id: String(row.id), name: String(row.name), status: String(row.status), description: String(row.description ?? ''), segment: String(row.segment ?? ''), subSegment: String(row.subSegment ?? ''), city: String(row.city ?? ''), companySize: String(row.companySize ?? ''), aum: row.aum == null ? undefined : Number(row.aum), ownerId: String(row.ownerId ?? ''), workflows: Array.isArray(row.workflows) ? row.workflows.map(String) : [], createdAt: '' })));
     setContacts(apiContacts.map(row => ({
       id: String(row.id), stakeholderId: String(row.stakeholderId), account: String(row.account ?? ''), fullName: String(row.fullName),
       designation: String(row.designation ?? ''), vertical: String(row.practice ?? ''), reportsTo: String(row.reportsTo ?? ''), orgLevel: '',
-      location: String(row.location ?? ''), email: String(row.email ?? ''), phone: String(row.phone ?? ''),
+      location: String(row.location ?? ''), email: String(row.email ?? ''), phone: String(row.phone ?? ''), linkedinUrl: String(row.linkedinUrl ?? ''), source: String(row.source ?? ''),
       relationshipStatus: String(row.relationshipRating ?? 'Cold') as Contact['relationshipStatus'], bdOwner: String(row.owner ?? ''),
       routeViaVendor: Boolean(row.routeViaVendorManagement), lastContact: String(row.lastActivityAt ?? '').slice(0, 10),
       lastDiscussionTopic: String(row.lastDiscussion ?? ''), nextAction: String(row.nextAction ?? ''), nextFollowUp: String(row.nextFollowUpAt ?? '').slice(0, 10),
@@ -139,7 +139,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     role, setRole, userName: apiEnabled ? sessionStorage.getItem('bdcrm-api-name') || NAMES[role] : sessionStorage.getItem('bdcrm-demo-name') || NAMES[role], notify, accounts, setAccounts, users, setUsers,
     contacts, setContacts, activities, setActivities, tasks, setTasks,
     requirements, setRequirements, auditEntries, setAuditEntries, addAudit, resetDemo,
-    canEdit: role !== 'Leader', canAdmin: role === 'Administrator', readOnly: role === 'Leader', apiMode: apiEnabled, refreshFromApi, lookups, recentContactIds, setRecentContactIds,
+    canEdit: role !== 'Leader' && role !== 'Marketing', canAdmin: role === 'Administrator', readOnly: role === 'Leader' || role === 'Marketing', apiMode: apiEnabled, refreshFromApi, lookups, recentContactIds, setRecentContactIds,
   }), [role, accounts, users, contacts, activities, tasks, requirements, auditEntries, lookups, recentContactIds]);
 
   return <AppCtx.Provider value={value}>{children}{notice && <div className={`app-toast toast-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}><span>{notice.message}</span><button aria-label="Dismiss notification" onClick={() => setNotice(null)}>×</button></div>}</AppCtx.Provider>;

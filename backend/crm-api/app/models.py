@@ -35,6 +35,13 @@ class Account(Base):
     name: Mapped[str] = mapped_column(String(160), unique=True)
     status: Mapped[str] = mapped_column(String, default="Active")
     description: Mapped[str | None] = mapped_column(Text)
+    segment: Mapped[str | None] = mapped_column(String(100))
+    sub_segment: Mapped[str | None] = mapped_column(String(100))
+    city: Mapped[str | None] = mapped_column(String(100))
+    company_size: Mapped[str | None] = mapped_column(String(100))
+    aum: Mapped[float | None] = mapped_column(Numeric)
+    owner_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    workflows: Mapped[list[dict]] = mapped_column(JSONB, default=list)
     contacts: Mapped[list["Contact"]] = relationship(back_populates="account")
     requirements: Mapped[list["Requirement"]] = relationship(back_populates="account")
 
@@ -50,6 +57,8 @@ class Contact(Base):
     location: Mapped[str | None] = mapped_column(String)
     email: Mapped[str | None] = mapped_column(String, index=True)
     phone: Mapped[str | None] = mapped_column(String)
+    linkedin_url: Mapped[str | None] = mapped_column(String)
+    source: Mapped[str | None] = mapped_column(String(100))
     relationship_rating: Mapped[str] = mapped_column(String, default="Cold")
     owner_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     reports_to_id: Mapped[str | None] = mapped_column(ForeignKey("contacts.id", ondelete="RESTRICT"))
@@ -203,3 +212,221 @@ class RecentContact(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     contact_id: Mapped[str] = mapped_column(ForeignKey("contacts.id", ondelete="CASCADE"), primary_key=True)
     viewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class Deal(Base):
+    __tablename__ = "deals"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="RESTRICT"), index=True)
+    contact_id: Mapped[str] = mapped_column(ForeignKey("contacts.id", ondelete="RESTRICT"), index=True)
+    source_meeting_id: Mapped[str] = mapped_column(ForeignKey("activities.id", ondelete="RESTRICT"), index=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    workflow: Mapped[str] = mapped_column(String(40), index=True)
+    title: Mapped[str] = mapped_column(String(180))
+    stage: Mapped[str] = mapped_column(String(40), default="Discovery", index=True)
+    estimated_value: Mapped[float] = mapped_column(Numeric, default=0)
+    expected_close_month: Mapped[date | None] = mapped_column(Date)
+    lost_reason: Mapped[str | None] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(20), default="Open", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    account: Mapped[Account] = relationship()
+    contact: Mapped[Contact] = relationship()
+    source_meeting: Mapped[Activity] = relationship()
+    owner: Mapped[User] = relationship()
+    components: Mapped[list["DealComponent"]] = relationship(back_populates="deal", cascade="all, delete-orphan")
+    compliance_detail: Mapped["ComplianceDealDetail | None"] = relationship(back_populates="deal", cascade="all, delete-orphan", uselist=False)
+    assessments: Mapped[list["ProcessAssessment"]] = relationship(back_populates="deal", cascade="all, delete-orphan")
+    roi_metrics: Mapped[list["ROIMetric"]] = relationship(back_populates="deal", cascade="all, delete-orphan")
+    training_programs: Mapped[list["TrainingProgram"]] = relationship(back_populates="deal", cascade="all, delete-orphan")
+    talent_requests: Mapped[list["TalentRequest"]] = relationship(back_populates="deal", cascade="all, delete-orphan")
+
+
+class DealComponent(Base):
+    __tablename__ = "deal_components"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    deal_id: Mapped[str] = mapped_column(ForeignKey("deals.id", ondelete="CASCADE"), index=True)
+    component_type: Mapped[str] = mapped_column(String(50))
+    description: Mapped[str] = mapped_column(String(250), default="")
+    value: Mapped[float] = mapped_column(Numeric, default=0)
+    deal: Mapped[Deal] = relationship(back_populates="components")
+
+
+class ComplianceDealDetail(Base):
+    __tablename__ = "compliance_deal_details"
+    deal_id: Mapped[str] = mapped_column(ForeignKey("deals.id", ondelete="CASCADE"), primary_key=True)
+    nbfc_sub_segment: Mapped[str | None] = mapped_column(String(100))
+    pain_points: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    loan_systems: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    modules_of_interest: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    sample_documents_received: Mapped[bool] = mapped_column(Boolean, default=False)
+    sample_documents_note: Mapped[str | None] = mapped_column(Text)
+    demo_date: Mapped[date | None] = mapped_column(Date)
+    demo_attendees: Mapped[str | None] = mapped_column(Text)
+    pilot_scope: Mapped[str | None] = mapped_column(Text)
+    deal: Mapped[Deal] = relationship(back_populates="compliance_detail")
+
+
+class ProcessAssessment(Base):
+    __tablename__ = "process_assessments"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    deal_id: Mapped[str] = mapped_column(ForeignKey("deals.id", ondelete="CASCADE"), index=True)
+    process_area: Mapped[str] = mapped_column(String(50))
+    manual_steps: Mapped[str] = mapped_column(Text)
+    people_involved: Mapped[int] = mapped_column(Integer, default=0)
+    hours_per_month: Mapped[float] = mapped_column(Numeric, default=0)
+    monthly_cost: Mapped[float] = mapped_column(Numeric, default=0)
+    current_systems: Mapped[str | None] = mapped_column(Text)
+    deal: Mapped[Deal] = relationship(back_populates="assessments")
+
+
+class ROIMetric(Base):
+    __tablename__ = "roi_metrics"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    deal_id: Mapped[str] = mapped_column(ForeignKey("deals.id", ondelete="CASCADE"), index=True)
+    metric_name: Mapped[str] = mapped_column(String(100))
+    unit: Mapped[str] = mapped_column(String(40))
+    baseline_value: Mapped[float] = mapped_column(Numeric)
+    target_value: Mapped[float] = mapped_column(Numeric)
+    actual_value: Mapped[float | None] = mapped_column(Numeric)
+    period_month: Mapped[date | None] = mapped_column(Date)
+    go_live_date: Mapped[date | None] = mapped_column(Date)
+    is_baseline_locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    deal: Mapped[Deal] = relationship(back_populates="roi_metrics")
+
+
+class ROIActual(Base):
+    __tablename__ = "roi_actuals"
+    __table_args__ = (UniqueConstraint("metric_id", "period_month"),)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    metric_id: Mapped[str] = mapped_column(ForeignKey("roi_metrics.id", ondelete="CASCADE"), index=True)
+    period_month: Mapped[date] = mapped_column(Date)
+    actual_value: Mapped[float] = mapped_column(Numeric)
+    created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class TrainingProgram(Base):
+    __tablename__ = "training_programs"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    deal_id: Mapped[str] = mapped_column(ForeignKey("deals.id", ondelete="CASCADE"), index=True)
+    topic: Mapped[str] = mapped_column(String(160))
+    cohort_size: Mapped[int] = mapped_column(Integer, default=0)
+    start_date: Mapped[date | None] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    completion_percent: Mapped[float] = mapped_column(Numeric, default=0)
+    feedback: Mapped[str | None] = mapped_column(Text)
+    deal: Mapped[Deal] = relationship(back_populates="training_programs")
+
+
+class TalentRequest(Base):
+    __tablename__ = "talent_requests"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    deal_id: Mapped[str] = mapped_column(ForeignKey("deals.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(160))
+    number_requested: Mapped[int] = mapped_column(Integer, default=1)
+    start_date: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(40), default="Requested")
+    deal: Mapped[Deal] = relationship(back_populates="talent_requests")
+
+
+class OutreachSequence(Base):
+    __tablename__ = "outreach_sequences"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    workflow: Mapped[str] = mapped_column(String(40), index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class SequenceStep(Base):
+    __tablename__ = "sequence_steps"
+    __table_args__ = (UniqueConstraint("sequence_id", "step_number"),)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    sequence_id: Mapped[str] = mapped_column(ForeignKey("outreach_sequences.id", ondelete="CASCADE"), index=True)
+    step_number: Mapped[int] = mapped_column(Integer)
+    activity_type: Mapped[str] = mapped_column(String(40))
+    days_after_previous: Mapped[int] = mapped_column(Integer, default=0)
+    template_id: Mapped[str | None] = mapped_column(ForeignKey("message_templates.id", ondelete="SET NULL"))
+
+
+class SequenceEnrollment(Base):
+    __tablename__ = "sequence_enrollments"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    sequence_id: Mapped[str] = mapped_column(ForeignKey("outreach_sequences.id", ondelete="RESTRICT"), index=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="RESTRICT"), index=True)
+    contact_id: Mapped[str] = mapped_column(ForeignKey("contacts.id", ondelete="RESTRICT"), index=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    status: Mapped[str] = mapped_column(String(20), default="Active", index=True)
+    next_step_number: Mapped[int] = mapped_column(Integer, default=1)
+    next_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class MessageTemplate(Base):
+    __tablename__ = "message_templates"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    workflow: Mapped[str] = mapped_column(String(40), index=True)
+    channel: Mapped[str] = mapped_column(String(30))
+    sequence_step: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(120))
+    subject: Mapped[str | None] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class MarketingPost(Base):
+    __tablename__ = "marketing_posts"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    scheduled_date: Mapped[date] = mapped_column(Date, index=True)
+    pillar: Mapped[str] = mapped_column(String(80))
+    topic: Mapped[str] = mapped_column(String(200))
+    format: Mapped[str] = mapped_column(String(30), default="Image")
+    copy: Mapped[str] = mapped_column(Text, default="")
+    visual_url: Mapped[str | None] = mapped_column(String)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    approver_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(String(30), default="Idea", index=True)
+    review_comment: Mapped[str | None] = mapped_column(Text)
+    published_url: Mapped[str | None] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class PostResult(Base):
+    __tablename__ = "post_results"
+    __table_args__ = (UniqueConstraint("post_id", "days_after_publish"),)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    post_id: Mapped[str] = mapped_column(ForeignKey("marketing_posts.id", ondelete="CASCADE"), index=True)
+    days_after_publish: Mapped[int] = mapped_column(Integer)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    reach: Mapped[int] = mapped_column(Integer, default=0)
+    likes: Mapped[int] = mapped_column(Integer, default=0)
+    comments: Mapped[int] = mapped_column(Integer, default=0)
+    shares: Mapped[int] = mapped_column(Integer, default=0)
+    new_followers: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class WeeklyPlan(Base):
+    __tablename__ = "weekly_plans"
+    __table_args__ = (UniqueConstraint("user_id", "week_start"),)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    week_start: Mapped[date] = mapped_column(Date)
+    goals: Mapped[dict] = mapped_column(JSONB, default=dict)
+    blockers: Mapped[str | None] = mapped_column(Text)
+    summary_locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OutreachTouch(Base):
+    __tablename__ = "outreach_touches"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="RESTRICT"), index=True)
+    contact_id: Mapped[str] = mapped_column(ForeignKey("contacts.id", ondelete="RESTRICT"), index=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    activity_type: Mapped[str] = mapped_column(String(40))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    outcome: Mapped[str] = mapped_column(String(80))
+    activity_id: Mapped[str | None] = mapped_column(ForeignKey("activities.id", ondelete="SET NULL"))
+    enrollment_id: Mapped[str | None] = mapped_column(ForeignKey("sequence_enrollments.id", ondelete="SET NULL"), index=True)

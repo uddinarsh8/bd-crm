@@ -32,6 +32,10 @@ a { color: inherit; text-decoration: none; }
   .input:focus { @apply border-navy ring-4 ring-navy/10; }
   .badge { @apply inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold tracking-tight; }
 }
+.btn-primary { background:#0f1b3d; color:#fff; }
+.btn-primary:hover { background:#26365f; }
+.btn-secondary { display:inline-flex; align-items:center; justify-content:center; border:1px solid #d9dfeb; border-radius:10px; padding:8px 12px; background:#fff; color:#243252; font-size:12px; font-weight:650; transition:all .18s ease; }
+.btn-secondary:hover { border-color:#ff3d8b; background:#fff5f9; color:#c91f68; transform:translateY(-1px); }
 .card { transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease; }
 .card:hover { border-color: #d9deea; box-shadow: 0 5px 14px rgba(15,27,61,.055), 0 18px 40px rgba(15,27,61,.035); }
 .report-card, .account-record-card, .meeting-card, .requirement-card, .followup-page-row, .import-main-card, .template-card, .import-rules-card { transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease; }
@@ -633,7 +637,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 .account-overview-icon { width:33px; height:33px; display:grid; place-items:center; flex:none; border:1px solid #e7eaf0; border-radius:10px; background:#fff; color:#233251; }.account-overview-icon-pink { border-color:#f6dce7; background:#fff7fa; color:#e1397d; }
 .account-overview-metric>div { min-width:0; }.account-overview-metric small,.account-overview-metric b { display:block; }.account-overview-metric small { overflow:hidden; color:#8790a0; font-size:9px; text-overflow:ellipsis; white-space:nowrap; }.account-overview-metric b { margin-top:4px; overflow:hidden; color:#172341; font-size:18px; font-weight:680; letter-spacing:-.4px; text-overflow:ellipsis; white-space:nowrap; }
 .account-create-card { padding:16px 18px; border:1px solid #e7e9ef; border-radius:13px; background:#fff; }.account-create-heading { display:flex; align-items:center; gap:11px; margin-bottom:13px; }.account-create-icon { width:31px; height:31px; display:grid; place-items:center; border-radius:9px; background:#fff1f6; color:#e1397d; }.account-create-heading h2 { margin:0; color:#1a2745; font-size:12px; font-weight:680; }.account-create-heading p { margin:3px 0 0; color:#8992a0; font-size:9px; }
-.account-create-fields { display:grid; grid-template-columns:1fr 1.3fr auto; gap:9px; }.account-create-fields .input { min-height:39px; font-size:10px; }.account-create-fields .btn { min-height:39px; padding:0 14px; font-size:10px; }.account-form-message { margin:9px 0 0; color:#657087; font-size:10px; }
+.account-create-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:9px; }.account-create-fields .input { min-height:39px; font-size:10px; }.account-create-fields .btn { min-height:39px; padding:0 14px; font-size:10px; }.account-form-message { margin:9px 0 0; color:#657087; font-size:10px; }
 .accounts-section-heading { align-items:flex-end; margin-top:5px; }.accounts-section-heading h2 { font-size:18px; }.accounts-section-heading>p { margin:0; color:#8a93a0; font-size:9px; }
 .accounts-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:14px; }
 .account-record-card { position:relative; overflow:hidden; padding:18px; }.account-record-card:before { content:""; position:absolute; inset:0 0 auto; height:2px; background:linear-gradient(90deg,#0f1b3d 0%,#28385d 68%,#ff3d8b 100%); }

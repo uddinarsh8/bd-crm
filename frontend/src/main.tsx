@@ -1,6 +1,6 @@
 ﻿import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {BrowserRouter,Routes,Route,Navigate} from 'react-router-dom';
+import {BrowserRouter,Routes,Route,Navigate,useLocation} from 'react-router-dom';
 import './index.css';
 import {AppProvider,useApp} from './store/AppContext';
 import Layout from './components/Layout';
@@ -18,5 +18,6 @@ import Accounts from './pages/AccountsPage';
 import Reports from './pages/ReportsPage';
 import ImportPage from './pages/ImportPage';
 import Meetings from './pages/MeetingsPage';
-function AuthenticatedLayout(){const {apiMode}=useApp();const signedIn=apiMode?Boolean(sessionStorage.getItem('bdcrm-api-token')):sessionStorage.getItem('bdcrm-demo-session')==='true';return signedIn?<Layout/>:<Navigate to='/login' replace/>;}
-createRoot(document.getElementById('root')!).render(<React.StrictMode><AppProvider><BrowserRouter><Routes><Route path='/login' element={<Login/>}/><Route element={<AuthenticatedLayout/>}><Route index element={<Dashboard/>}/><Route path='accounts' element={<Accounts/>}/><Route path='contacts' element={<Contacts/>}/><Route path='contacts/:id' element={<ContactDetail/>}/><Route path='activities' element={<Activities/>}/><Route path='follow-ups' element={<FollowUps/>}/><Route path='meetings' element={<Meetings/>}/><Route path='requirements' element={<Requirements/>}/><Route path='pipeline' element={<Pipeline/>}/><Route path='reports' element={<Reports/>}/><Route path='import' element={<ImportPage/>}/><Route path='audit' element={<Audit/>}/><Route path='admin' element={<Admin/>}/><Route path='*' element={<Navigate to='/'/>}/></Route></Routes></BrowserRouter></AppProvider></React.StrictMode>);
+import GrowthWorkspace from './pages/GrowthWorkspace';
+function AuthenticatedLayout(){const {apiMode,role}=useApp();const location=useLocation();const signedIn=apiMode?Boolean(sessionStorage.getItem('bdcrm-api-token')):sessionStorage.getItem('bdcrm-demo-session')==='true';if(!signedIn)return <Navigate to='/login' replace/>;if(role==='Marketing'&&location.pathname!=='/marketing')return <Navigate to='/marketing' replace/>;return <Layout/>;}
+createRoot(document.getElementById('root')!).render(<React.StrictMode><AppProvider><BrowserRouter><Routes><Route path='/login' element={<Login/>}/><Route element={<AuthenticatedLayout/>}><Route index element={<Dashboard/>}/><Route path='accounts' element={<Accounts/>}/><Route path='contacts' element={<Contacts/>}/><Route path='contacts/:id' element={<ContactDetail/>}/><Route path='activities' element={<Activities/>}/><Route path='follow-ups' element={<FollowUps/>}/><Route path='meetings' element={<Meetings/>}/><Route path='requirements' element={<Requirements/>}/><Route path='pipeline' element={<Pipeline/>}/><Route path='deals' element={<GrowthWorkspace/>}/><Route path='marketing' element={<GrowthWorkspace/>}/><Route path='weekly-plan' element={<GrowthWorkspace/>}/><Route path='outreach' element={<GrowthWorkspace/>}/><Route path='ai-delivery' element={<GrowthWorkspace/>}/><Route path='reports' element={<Reports/>}/><Route path='import' element={<ImportPage/>}/><Route path='audit' element={<Audit/>}/><Route path='admin' element={<Admin/>}/><Route path='*' element={<Navigate to='/'/>}/></Route></Routes></BrowserRouter></AppProvider></React.StrictMode>);

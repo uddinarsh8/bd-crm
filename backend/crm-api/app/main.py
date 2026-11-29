@@ -7,6 +7,7 @@ import json
 import secrets
 import smtplib
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from email.message import EmailMessage
 import csv
 import io
@@ -21,7 +22,10 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.database import Base, engine, get_db
 from app.models import (Account, Activity, AuditEvent, Contact, DropdownValue, FollowUpTask,
-                        NotificationSetting, Position, RecentContact, Requirement, SavedContactView, User)
+                        NotificationSetting, Position, RecentContact, Requirement, SavedContactView, User,
+                        Deal, DealComponent, ComplianceDealDetail, ProcessAssessment, ROIMetric, ROIActual,
+                        TrainingProgram, TalentRequest, OutreachSequence, SequenceEnrollment, MessageTemplate,
+                        SequenceStep, OutreachTouch, MarketingPost, PostResult, WeeklyPlan)
 from app.settings import settings
 
 app = FastAPI(title="BD CRM API", version="1.0.0", description="BD CRM shared backend using FastAPI and PostgreSQL")
@@ -35,7 +39,7 @@ DEFAULTS = {
     "RequirementStatus": ["New", "Profiles Shared", "Interviews", "Offer Made", "Partially Filled", "Closed Won", "Closed Lost", "On Hold"],
 }
 STAGES = ["Mapped", "Contacted", "Connected", "L1", "L2", "L3", "Requirement"]
-ROLE_NAMES = {"Administrator": "Administrator", "BDLead": "BDLead", "BD Lead": "BDLead", "User": "User", "Leader": "Leader"}
+ROLE_NAMES = {"Administrator": "Administrator", "BDLead": "BDLead", "BD Lead": "BDLead", "User": "User", "Leader": "Leader", "Marketing": "Marketing"}
 
 if settings.create_schema_on_start:
     Base.metadata.create_all(engine)
@@ -88,6 +92,8 @@ def caller(request: Request, authorization: str | None = Header(default=None), d
         user.token_version += 1; db.commit(); raise HTTPException(401, "Your session expired after 30 minutes of inactivity.")
     user.last_activity_at = datetime.now(timezone.utc); db.commit()
     if user.must_change_password and request.url.path != "/api/auth/change-password": raise HTTPException(403, "Change your password before using the CRM.")
+    if user.role == "Marketing" and not request.url.path.startswith(("/api/marketing/", "/api/auth/change-password")):
+        raise HTTPException(403, "Marketing access is limited to approved content workflows.")
     return user
 
 
@@ -122,6 +128,14 @@ def send_email(to: str, subject: str, body: str) -> bool:
     return True
 
 
+def next_outreach_due(db: Session, start: datetime, offset_days: int) -> datetime:
+    candidate = start.date() + timedelta(days=max(0, offset_days))
+    holidays = {row.value for row in db.scalars(select(DropdownValue).where(DropdownValue.category == "Holiday", DropdownValue.is_active.is_(True))).all()}
+    while candidate.weekday() >= 5 or candidate.isoformat() in holidays:
+        candidate += timedelta(days=1)
+    return datetime.combine(candidate, datetime.min.time().replace(hour=9), ZoneInfo("Asia/Kolkata"))
+
+
 def check_lookup(db: Session, category: str, value: str | None) -> bool:
     if value is None: return True
     configured = db.scalars(select(DropdownValue).where(DropdownValue.category == category)).all()
@@ -129,7 +143,7 @@ def check_lookup(db: Session, category: str, value: str | None) -> bool:
 
 
 def contact_view(db: Session, c: Contact, can_view_margins: bool = True) -> dict[str, Any]:
-    result = {"id": c.id, "stakeholderId": c.stakeholder_id, "account": c.account.name, "accountId": c.account_id, "fullName": c.full_name, "designation": c.designation, "practice": c.practice, "location": c.location, "email": c.email, "phone": c.phone, "relationshipRating": c.relationship_rating, "ownerId": c.owner_id, "owner": c.owner.full_name if c.owner else None, "reportsToId": c.reports_to_id, "reportsTo": c.reports_to.full_name if c.reports_to else None, "routeViaVendorManagement": c.route_via_vendor_management, "lastActivityAt": jsonable(c.last_activity_at), "lastDiscussion": c.last_discussion, "nextAction": c.next_action, "nextFollowUpAt": jsonable(c.next_follow_up_at), "engagementStage": c.engagement_stage, "expectedAnnualValue": c.expected_annual_value}
+    result = {"id": c.id, "stakeholderId": c.stakeholder_id, "account": c.account.name, "accountId": c.account_id, "fullName": c.full_name, "designation": c.designation, "practice": c.practice, "location": c.location, "email": c.email, "phone": c.phone, "linkedinUrl": c.linkedin_url, "source": c.source, "relationshipRating": c.relationship_rating, "ownerId": c.owner_id, "owner": c.owner.full_name if c.owner else None, "reportsToId": c.reports_to_id, "reportsTo": c.reports_to.full_name if c.reports_to else None, "routeViaVendorManagement": c.route_via_vendor_management, "lastActivityAt": jsonable(c.last_activity_at), "lastDiscussion": c.last_discussion, "nextAction": c.next_action, "nextFollowUpAt": jsonable(c.next_follow_up_at), "engagementStage": c.engagement_stage, "expectedAnnualValue": c.expected_annual_value}
     if can_view_margins: result["annualTarget"] = c.annual_target
     return result
 
@@ -240,7 +254,7 @@ def accounts(user: User = Depends(caller), db: Session = Depends(get_db)):
     for a in items:
         cs = [c for c in a.contacts if user.role != "User" or c.owner_id == user.id]
         rs = [r for r in a.requirements if user.role != "User" or r.contact.owner_id == user.id]
-        result.append({"id": a.id, "name": a.name, "status": a.status, "description": a.description, "contacts": len(cs), "requirements": len(rs), "openRequirements": sum(r.status not in ("Closed Won", "Closed Lost") for r in rs), "potentialRevenue": sum(float(r.potential_revenue or 0) for r in rs), "realisedRevenue": sum(float(r.realised_revenue or 0) for r in rs)})
+        result.append({"id": a.id, "name": a.name, "status": a.status, "description": a.description, "segment": a.segment, "subSegment": a.sub_segment, "city": a.city, "companySize": a.company_size, "aum": float(a.aum) if a.aum is not None else None, "ownerId": a.owner_id, "workflows": a.workflows or [], "contacts": len(cs), "requirements": len(rs), "openRequirements": sum(r.status not in ("Closed Won", "Closed Lost") for r in rs), "potentialRevenue": sum(float(r.potential_revenue or 0) for r in rs), "realisedRevenue": sum(float(r.realised_revenue or 0) for r in rs)})
     return result
 
 
@@ -250,8 +264,10 @@ def create_account(data: dict[str, Any], user: User = Depends(require_roles("Adm
     if not name or len(name) > 160: raise HTTPException(400, "Account name is required and must be at most 160 characters.")
     if data.get("status", "Active") not in ("Active", "Inactive"): raise HTTPException(400, "Account status must be Active or Inactive.")
     if db.scalar(select(Account.id).where(func_lower(Account.name) == name.lower())): raise HTTPException(409, "This account already exists.")
-    item = Account(name=name, description=data.get("description"), status=data.get("status", "Active")); db.add(item); db.flush(); audit(db, user, "Account created", "Account", item.id, item.name, new={"name": item.name, "status": item.status}); db.commit()
-    return {"id": item.id, "name": item.name, "status": item.status, "description": item.description}
+    workflows = data.get("workflows", [])
+    if not isinstance(workflows, list) or any(x not in ("Compliance Platform", "AI Transformation", "AI Foundry", "Recruitment") for x in workflows): raise HTTPException(400, "Choose supported business workflows.")
+    item = Account(name=name, description=data.get("description"), status=data.get("status", "Active"), segment=data.get("segment"), sub_segment=data.get("subSegment"), city=data.get("city"), company_size=data.get("companySize"), aum=data.get("aum"), owner_id=data.get("ownerId"), workflows=workflows); db.add(item); db.flush(); audit(db, user, "Account created", "Account", item.id, item.name, new={"name": item.name, "status": item.status, "segment": item.segment, "workflows": workflows}); db.commit()
+    return {"id": item.id, "name": item.name, "status": item.status, "description": item.description, "segment": item.segment, "subSegment": item.sub_segment, "city": item.city, "companySize": item.company_size, "aum": float(item.aum) if item.aum is not None else None, "ownerId": item.owner_id, "workflows": item.workflows}
 
 
 def func_lower(column):
@@ -267,8 +283,11 @@ def update_account(account_id: str, data: dict[str, Any], user: User = Depends(r
     if not name or len(name) > 160 or status not in ("Active", "Inactive"): raise HTTPException(400, "Enter a valid account name and status.")
     duplicate = db.scalar(select(Account.id).where(func_lower(Account.name) == name.lower(), Account.id != item.id))
     if duplicate: raise HTTPException(409, "This account already exists.")
-    item.name = name; item.status = status; item.description = data.get("description"); audit(db, user, "Account updated", "Account", item.id, item.name, before, {"name": item.name, "status": item.status, "description": item.description}); db.commit()
-    return {"id": item.id, "name": item.name, "status": item.status, "description": item.description}
+    workflows = data.get("workflows", item.workflows or [])
+    if not isinstance(workflows, list) or any(x not in ("Compliance Platform", "AI Transformation", "AI Foundry", "Recruitment") for x in workflows): raise HTTPException(400, "Choose supported business workflows.")
+    item.name = name; item.status = status; item.description = data.get("description"); item.segment=data.get("segment", item.segment); item.sub_segment=data.get("subSegment", item.sub_segment); item.city=data.get("city", item.city); item.company_size=data.get("companySize", item.company_size); item.aum=data.get("aum", item.aum); item.workflows=workflows
+    audit(db, user, "Account updated", "Account", item.id, item.name, before, {"name": item.name, "status": item.status, "description": item.description, "segment": item.segment, "subSegment": item.sub_segment, "city": item.city, "companySize": item.company_size, "aum": float(item.aum) if item.aum is not None else None, "workflows": workflows}); db.commit()
+    return {"id": item.id, "name": item.name, "status": item.status, "description": item.description, "segment": item.segment, "subSegment": item.sub_segment, "city": item.city, "companySize": item.company_size, "aum": float(item.aum) if item.aum is not None else None, "workflows": item.workflows}
 
 
 @app.get("/api/contacts")
@@ -307,7 +326,7 @@ def check_contact_write(db: Session, data: dict[str, Any], user: User, item: Con
 @app.post("/api/contacts", status_code=201)
 def create_contact(data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead", "User")), db: Session = Depends(get_db)):
     account, owner, manager_id, email, duplicate = check_contact_write(db, data, user)
-    c = Contact(stakeholder_id=str(data.get("stakeholderId") or f"SH-{uuid4().hex[:16].upper()}"), account_id=account.id, full_name=str(data["fullName"]).strip(), designation=data.get("designation"), practice=data.get("practice"), location=data["location"], email=email, phone=data.get("phone"), relationship_rating=data["relationshipRating"], owner_id=owner.id, reports_to_id=manager_id, route_via_vendor_management=bool(data.get("routeViaVendorManagement")), expected_annual_value=data.get("expectedAnnualValue"), annual_target=data.get("annualTarget"))
+    c = Contact(stakeholder_id=str(data.get("stakeholderId") or f"SH-{uuid4().hex[:16].upper()}"), account_id=account.id, full_name=str(data["fullName"]).strip(), designation=data.get("designation"), practice=data.get("practice"), location=data["location"], email=email, phone=data.get("phone"), linkedin_url=data.get("linkedinUrl"), source=data.get("source"), relationship_rating=data["relationshipRating"], owner_id=owner.id, reports_to_id=manager_id, route_via_vendor_management=bool(data.get("routeViaVendorManagement")), expected_annual_value=data.get("expectedAnnualValue"), annual_target=data.get("annualTarget"))
     db.add(c); db.flush(); audit(db, user, "Contact created", "Contact", c.id, c.stakeholder_id, new={"fullName": c.full_name, "accountId": c.account_id, "ownerId": c.owner_id, "possibleDuplicateOverride": duplicate}); db.commit()
     return contact_view(db, c, user.role != "User")
 
@@ -318,7 +337,7 @@ def update_contact(contact_id: str, data: dict[str, Any], user: User = Depends(r
     if not c: raise HTTPException(404, "Contact not found.")
     account, owner, manager_id, email, duplicate = check_contact_write(db, data, user, c)
     before = {"accountId": c.account_id, "fullName": c.full_name, "designation": c.designation, "practice": c.practice, "location": c.location, "email": c.email, "phone": c.phone, "relationshipRating": c.relationship_rating, "ownerId": c.owner_id, "reportsToId": c.reports_to_id, "routeViaVendorManagement": c.route_via_vendor_management, "expectedAnnualValue": c.expected_annual_value, "annualTarget": c.annual_target}
-    c.account_id = account.id; c.full_name = str(data["fullName"]).strip(); c.designation = data.get("designation"); c.practice = data.get("practice"); c.location = data["location"]; c.email = email; c.phone = data.get("phone"); c.relationship_rating = data["relationshipRating"]; c.owner_id = owner.id; c.reports_to_id = manager_id; c.route_via_vendor_management = bool(data.get("routeViaVendorManagement")); c.expected_annual_value = data.get("expectedAnnualValue"); c.annual_target = c.annual_target if user.role == "User" else data.get("annualTarget")
+    c.account_id = account.id; c.full_name = str(data["fullName"]).strip(); c.designation = data.get("designation"); c.practice = data.get("practice"); c.location = data["location"]; c.email = email; c.phone = data.get("phone"); c.linkedin_url=data.get("linkedinUrl"); c.source=data.get("source"); c.relationship_rating = data["relationshipRating"]; c.owner_id = owner.id; c.reports_to_id = manager_id; c.route_via_vendor_management = bool(data.get("routeViaVendorManagement")); c.expected_annual_value = data.get("expectedAnnualValue"); c.annual_target = c.annual_target if user.role == "User" else data.get("annualTarget")
     after = {"accountId": c.account_id, "fullName": c.full_name, "designation": c.designation, "practice": c.practice, "location": c.location, "email": c.email, "phone": c.phone, "relationshipRating": c.relationship_rating, "ownerId": c.owner_id, "reportsToId": c.reports_to_id, "routeViaVendorManagement": c.route_via_vendor_management, "expectedAnnualValue": c.expected_annual_value, "annualTarget": c.annual_target, "possibleDuplicateOverride": duplicate}
     audit(db, user, "Contact updated", "Contact", c.id, c.stakeholder_id, before, after); db.commit(); db.refresh(c)
     return contact_view(db, c, user.role != "User")
@@ -383,10 +402,34 @@ def create_activity(data: dict[str, Any], user: User = Depends(require_roles("Ad
         if not c.last_activity_at or now >= c.last_activity_at:
             c.last_activity_at = now; c.last_discussion = a.summary
             if c.id == primary.id: c.next_action = next_action; c.next_follow_up_at = due
+        if level in ("L2", "L3") and next_action and owner_id and c.owner_id != owner_id:
+            previous_owner_id = c.owner_id; c.owner_id = owner_id
+            audit(db, user, "Contact ownership transferred after senior meeting", "Contact", c.id, c.stakeholder_id, old={"ownerId": previous_owner_id}, new={"ownerId": owner_id, "meetingLevel": level})
         if outcome == "Route via Vendor Management": c.route_via_vendor_management = True
         if STAGES.index(stage) > STAGES.index(c.engagement_stage): c.engagement_stage = stage
     db.add(a)
     if next_action and due: db.add(FollowUpTask(contact_id=primary.id, title=next_action.strip(), owner_id=owner_id, due_at=due))
+    enrollments = db.scalars(select(SequenceEnrollment).where(SequenceEnrollment.account_id == primary.account_id, SequenceEnrollment.status == "Active")).all()
+    for enrollment in enrollments:
+        db.add(OutreachTouch(account_id=primary.account_id, contact_id=primary.id, owner_id=user.id, activity_type=typ, occurred_at=now, outcome=str(outcome), activity_id=a.id, enrollment_id=enrollment.id))
+        if str(outcome) in ("No Answer", "Not Interested"):
+            enrollment.status = "Nurture"; enrollment.next_due_at = None
+            audit(db, user, "No response: account returned to nurture", "SequenceEnrollment", enrollment.id, primary.account.name)
+        elif typ.startswith("Meeting"):
+            enrollment.status = "Paused"; enrollment.next_due_at = None
+            audit(db, user, "Outreach paused for booked meeting", "SequenceEnrollment", enrollment.id, primary.account.name)
+        else:
+            next_number = enrollment.next_step_number + 1
+            following = db.scalar(select(SequenceStep).where(SequenceStep.sequence_id == enrollment.sequence_id, SequenceStep.step_number == next_number))
+            if following is None:
+                enrollment.status = "Complete"; enrollment.next_due_at = None
+            else:
+                enrollment.next_step_number = next_number
+                enrollment.next_due_at = next_outreach_due(db, now, following.days_after_previous)
+    if typ.startswith("Meeting"):
+        for enrollment in db.scalars(select(SequenceEnrollment).where(SequenceEnrollment.account_id == primary.account_id, SequenceEnrollment.status == "Active")).all():
+            enrollment.status = "Paused"; enrollment.next_due_at = None
+            audit(db, user, "Outreach paused for booked meeting", "SequenceEnrollment", enrollment.id, primary.account.name)
     audit(db, user, "Activity logged", "Activity", a.id, a.id, new={"type": typ, "outcome": outcome, "meetingLevel": level, "contactIds": selected})
     for c in cs: audit(db, user, "Contact activity fields updated", "Contact", c.id, c.stakeholder_id, old[c.id], {"lastActivityAt": jsonable(c.last_activity_at), "lastDiscussion": c.last_discussion, "nextAction": c.next_action, "nextFollowUpAt": jsonable(c.next_follow_up_at), "engagementStage": c.engagement_stage, "routeViaVendorManagement": c.route_via_vendor_management})
     db.commit(); return {"id": a.id, "engagementStage": primary.engagement_stage, "followUpCreated": bool(next_action and due)}
@@ -686,6 +729,54 @@ def set_notification_recipients(data: dict[str, Any], user: User = Depends(requi
     old = item.weekly_report_recipients; item.weekly_report_recipients = ";".join(emails); audit(db, user, "Weekly report recipients changed", "NotificationSetting", key="weekly-report", old=old, new=item.weekly_report_recipients); db.commit(); return {"emails": emails}
 
 
+@app.post("/api/admin/weekly-report/send")
+def send_weekly_report(user: User = Depends(require_roles("Administrator")), db: Session = Depends(get_db)):
+    """Send the current leadership summary on demand; deployments can schedule this endpoint externally."""
+    setting = db.get(NotificationSetting, 1)
+    recipients = [address.strip() for address in (setting.weekly_report_recipients if setting else "").replace(",", ";").split(";") if address.strip()]
+    if not recipients:
+        raise HTTPException(409, "Add leadership report recipients in Administration first.")
+    now = datetime.now(ZoneInfo("Asia/Kolkata"))
+    week_start = (now.date() - timedelta(days=now.weekday()))
+    start_at = datetime.combine(week_start, datetime.min.time(), ZoneInfo("Asia/Kolkata"))
+    end_at = datetime.combine(now.date() + timedelta(days=1), datetime.min.time(), ZoneInfo("Asia/Kolkata"))
+    activity_rows = db.scalars(select(Activity).where(Activity.occurred_at >= start_at, Activity.occurred_at < end_at).order_by(Activity.occurred_at.desc())).all()
+    pending_tasks = db.scalars(select(FollowUpTask).where(FollowUpTask.status != "Completed", FollowUpTask.due_at < end_at).order_by(FollowUpTask.due_at).limit(25)).all()
+    open_deals = db.scalars(select(Deal).where(Deal.status == "Open").order_by(Deal.workflow, Deal.stage)).all()
+    submitted_plans = db.scalars(select(WeeklyPlan).where(WeeklyPlan.week_start == week_start, WeeklyPlan.summary_locked_at.is_not(None))).all()
+    activity_counts: dict[str, int] = {}
+    for activity in activity_rows:
+        label = activity.type.split(" ")[0]
+        activity_counts[label] = activity_counts.get(label, 0) + 1
+    lines = [
+        f"BD CRM leadership summary — week of {week_start.strftime('%d %b %Y')}",
+        f"Generated {now.strftime('%d %b %Y, %I:%M %p IST')}",
+        "",
+        f"Activities logged this week: {len(activity_rows)} ({', '.join(f'{kind}: {count}' for kind, count in sorted(activity_counts.items())) or 'none'})",
+        f"Open follow-ups due by today: {len(pending_tasks)}",
+        f"Open Go-to-market deals: {len(open_deals)}",
+        f"Weekly plans submitted: {len(submitted_plans)}",
+        "",
+        "Follow-ups needing attention:",
+    ]
+    lines.extend([f"- {task.title} — {task.contact.full_name} ({task.owner.full_name}), due {task.due_at.astimezone(ZoneInfo('Asia/Kolkata')).strftime('%d %b')}" for task in pending_tasks] or ["- None"])
+    lines.extend(["", "Open opportunities:"])
+    lines.extend([f"- {deal.title} — {deal.account.name}; {deal.workflow}, {deal.stage}; ₹{float(deal.estimated_value or 0):,.0f}" for deal in open_deals] or ["- None"])
+    body = "\n".join(lines)
+    subject = f"BD CRM weekly leadership summary — {week_start.strftime('%d %b %Y')}"
+    try:
+        for address in recipients:
+            if not send_email(address, subject, body):
+                raise HTTPException(503, "SMTP is not configured. Set the mail server settings before sending reports.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, "The weekly report could not be sent. Check SMTP settings and try again.") from exc
+    audit(db, user, "Weekly leadership report sent", "NotificationSetting", key="weekly-report", new={"recipients": recipients, "weekStart": week_start.isoformat()})
+    db.commit()
+    return {"sent": len(recipients), "weekStart": week_start.isoformat()}
+
+
 @app.get("/api/audit")
 def audit_list(search: str | None = None, user: User = Depends(require_roles("Administrator")), db: Session = Depends(get_db)):
     rows = db.scalars(select(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(500)).all(); result = []
@@ -821,6 +912,386 @@ def export_dashboard_report(user: User = Depends(caller), db: Session = Depends(
     for item in report["quietContacts"]: rows.append(["Contacts gone quiet", item["fullName"], item["lastActivityAt"] or "Never contacted", item["owner"]])
     for item in report["hierarchy"]: rows.append(["Stakeholder hierarchy", item["fullName"], item["relationshipRating"], f"Reports to {item['reportsTo']}" if item["reportsTo"] else "Top of branch"])
     return csv_response("bd-crm-reports.csv", ["Report", "Metric or record", "Value", "Details"], rows, db, user)
+
+
+# Go-to-market workflows. These endpoints keep the existing recruiting Requirement
+# board separate from sales deals and enforce the role split at the API boundary.
+GROWTH_ROLES = ("Administrator", "BDLead", "User", "Leader")
+WRITER_ROLES = ("Administrator", "BDLead", "User")
+MARKETING_ROLES = ("Administrator", "BDLead", "Marketing", "Leader")
+GROWTH_STAGES = {
+    "Compliance Platform": ["Target", "Reach out", "L1 Discovery", "L2 Demo", "L3 Pilot scope", "Deal / handover"],
+    "AI Transformation": ["Target", "Reach out", "L1 Discovery", "L2 Assessment", "L3 Proposal", "Deal / handover"],
+    "AI Foundry": ["Target", "Reach out", "L1 Discovery", "L2 Assessment", "L3 Proposal", "Deal / handover"],
+}
+
+
+def growth_deal_view(item: Deal, db: Session) -> dict[str, Any]:
+    detail = item.compliance_detail
+    return {
+        "id": item.id, "title": item.title, "accountId": item.account_id,
+        "account": item.account.name, "contactId": item.contact_id,
+        "contact": item.contact.full_name, "sourceMeetingId": item.source_meeting_id,
+        "sourceMeeting": item.source_meeting.summary, "ownerId": item.owner_id,
+        "owner": item.owner.full_name, "workflow": item.workflow, "stage": item.stage,
+        "estimatedValue": float(item.estimated_value or 0), "expectedCloseMonth": jsonable(item.expected_close_month),
+        "status": item.status, "lostReason": item.lost_reason,
+        "components": [{"id": c.id, "name": c.component_type, "description": c.description, "value": float(c.value or 0)} for c in item.components],
+        "compliance": ({"nbfcSubSegment": detail.nbfc_sub_segment, "painPoints": detail.pain_points, "loanSystems": detail.loan_systems,
+                        "modulesOfInterest": detail.modules_of_interest, "sampleDocumentsReceived": detail.sample_documents_received,
+                        "sampleDocumentsNote": detail.sample_documents_note, "demoDate": jsonable(detail.demo_date),
+                        "demoAttendees": detail.demo_attendees, "pilotScope": detail.pilot_scope} if detail else None),
+        "processes": [{"id": p.id, "processArea": p.process_area, "manualSteps": p.manual_steps, "peopleInvolved": p.people_involved,
+                       "hoursPerMonth": float(p.hours_per_month or 0), "monthlyCost": float(p.monthly_cost or 0), "currentSystems": p.current_systems} for p in item.assessments],
+        "roi": [{"id": r.id, "metricName": r.metric_name, "unit": r.unit, "baselineValue": float(r.baseline_value),
+                 "targetValue": float(r.target_value), "actualValue": float(r.actual_value) if r.actual_value is not None else None,
+                 "periodMonth": jsonable(r.period_month), "goLiveDate": jsonable(r.go_live_date), "baselineLocked": r.is_baseline_locked,
+                 "history": [{"periodMonth": h.period_month.isoformat(), "actualValue": float(h.actual_value)} for h in db.scalars(select(ROIActual).where(ROIActual.metric_id == r.id).order_by(ROIActual.period_month)).all()]} for r in item.roi_metrics],
+        "training": [{"id": t.id, "topic": t.topic, "cohortSize": t.cohort_size, "startDate": jsonable(t.start_date),
+                      "endDate": jsonable(t.end_date), "completionPercent": float(t.completion_percent or 0), "feedback": t.feedback} for t in item.training_programs],
+        "talent": [{"id": t.id, "role": t.role, "numberRequested": t.number_requested, "startDate": jsonable(t.start_date), "status": t.status} for t in item.talent_requests],
+    }
+
+
+def growth_deal_query(db: Session):
+    return select(Deal).options(joinedload(Deal.account), joinedload(Deal.contact), joinedload(Deal.source_meeting),
+        joinedload(Deal.owner), joinedload(Deal.components), joinedload(Deal.compliance_detail), joinedload(Deal.assessments),
+        joinedload(Deal.roi_metrics), joinedload(Deal.training_programs), joinedload(Deal.talent_requests))
+
+
+@app.get("/api/growth/deals")
+def growth_deals(user: User = Depends(caller), db: Session = Depends(get_db)):
+    if user.role == "Marketing": raise HTTPException(403, "Marketing users do not have access to deal values.")
+    query = growth_deal_query(db).order_by(Deal.updated_at.desc())
+    if user.role == "User": query = query.where(Deal.owner_id == user.id)
+    return [growth_deal_view(d, db) for d in db.scalars(query).unique().all()]
+
+
+@app.post("/api/growth/deals", status_code=201)
+def growth_create_deal(data: dict[str, Any], user: User = Depends(require_roles(*WRITER_ROLES)), db: Session = Depends(get_db)):
+    workflow = str(data.get("workflow", "")); title = str(data.get("title", "")).strip()
+    account = db.get(Account, data.get("accountId")); contact = db.get(Contact, data.get("contactId")); meeting = db.get(Activity, data.get("sourceMeetingId"))
+    if workflow not in GROWTH_STAGES or not title or not account or not contact or contact.account_id != account.id or not meeting or meeting.contact_id != contact.id:
+        raise HTTPException(400, "Choose a valid workflow, opportunity title, linked account, contact, and source meeting.")
+    if user.role == "User" and contact.owner_id != user.id: raise HTTPException(403, "You can only create deals for your own contacts.")
+    item = Deal(account_id=account.id, contact_id=contact.id, source_meeting_id=meeting.id, owner_id=user.id,
+                workflow=workflow, title=title[:180], stage="Target", estimated_value=max(0, float(data.get("estimatedValue", 0) or 0)))
+    if workflow not in (account.workflows or []):
+        account.workflows = [*(account.workflows or []), workflow]
+        audit(db, user, "Account linked to business workflow", "Account", account.id, account.name, old={"workflows": account.workflows[:-1]}, new={"workflows": account.workflows})
+    db.add(item); db.flush(); audit(db, user, "Deal created", "Deal", item.id, item.title, new={"workflow": workflow, "account": account.name, "contact": contact.full_name}); db.commit()
+    item = db.scalars(growth_deal_query(db).where(Deal.id == item.id)).unique().one(); return growth_deal_view(item, db)
+
+
+@app.patch("/api/growth/deals/{deal_id}")
+def growth_update_deal(deal_id: str, data: dict[str, Any], user: User = Depends(require_roles(*WRITER_ROLES)), db: Session = Depends(get_db)):
+    item = db.get(Deal, deal_id)
+    if not item or (user.role == "User" and item.owner_id != user.id): raise HTTPException(404, "Deal not found.")
+    before = {"stage": item.stage, "estimatedValue": float(item.estimated_value or 0), "status": item.status}
+    stage = str(data.get("stage", item.stage))
+    if stage not in GROWTH_STAGES[item.workflow]: raise HTTPException(400, "That stage is not valid for this workflow.")
+    if item.workflow == "Compliance Platform" and stage in ("L2 Demo", "L3 Pilot scope", "Deal / handover"):
+        detail = db.get(ComplianceDealDetail, item.id)
+        if stage == "L2 Demo" and not (detail and (detail.sample_documents_received or (detail.sample_documents_note or "").strip())):
+            raise HTTPException(409, "Record that sample documents were received, or add a reason before the demo.")
+        if stage in ("L3 Pilot scope", "Deal / handover") and not (detail and (detail.pilot_scope or "").strip()):
+            raise HTTPException(409, "Define the pilot scope before moving this opportunity forward.")
+    if item.workflow != "Compliance Platform" and stage in ("L3 Proposal", "Deal / handover"):
+        if not db.scalar(select(ProcessAssessment.id).where(ProcessAssessment.deal_id == item.id)):
+            raise HTTPException(409, "Complete an AI process assessment before preparing the proposal.")
+        if not db.scalar(select(ROIMetric.id).where(ROIMetric.deal_id == item.id)):
+            raise HTTPException(409, "Add ROI baseline and target measures before preparing the proposal.")
+    item.stage = stage; item.estimated_value = max(0, float(data.get("estimatedValue", item.estimated_value) or 0))
+    new_status = str(data.get("status", item.status))
+    if new_status not in ("Open", "Won", "Lost"): raise HTTPException(400, "Deal status must be Open, Won, or Lost.")
+    if new_status == "Lost" and not str(data.get("lostReason", item.lost_reason) or "").strip(): raise HTTPException(400, "Choose a reason when closing a deal as lost.")
+    item.status = new_status; item.lost_reason = data.get("lostReason", item.lost_reason)
+    if "compliance" in data:
+        body = data["compliance"] or {}; detail = db.get(ComplianceDealDetail, item.id) or ComplianceDealDetail(deal_id=item.id)
+        detail.nbfc_sub_segment = body.get("nbfcSubSegment"); detail.pain_points = body.get("painPoints", []); detail.loan_systems = body.get("loanSystems", [])
+        detail.modules_of_interest = body.get("modulesOfInterest", []); detail.sample_documents_received = bool(body.get("sampleDocumentsReceived"))
+        detail.sample_documents_note = body.get("sampleDocumentsNote"); detail.demo_date = date.fromisoformat(body["demoDate"]) if body.get("demoDate") else None
+        detail.demo_attendees = body.get("demoAttendees"); detail.pilot_scope = body.get("pilotScope"); db.add(detail)
+    if "components" in data:
+        item.components.clear()
+        for c in data["components"]:
+            item.components.append(DealComponent(component_type=str(c.get("name", "Other"))[:50], description=str(c.get("description", ""))[:250], value=max(0, float(c.get("value", 0) or 0))))
+    audit(db, user, "Deal updated", "Deal", item.id, item.title, before, {"stage": item.stage, "estimatedValue": float(item.estimated_value or 0), "status": item.status})
+    db.commit(); item = db.scalars(growth_deal_query(db).where(Deal.id == deal_id)).unique().one(); return growth_deal_view(item, db)
+
+
+@app.post("/api/growth/deals/{deal_id}/assessments", status_code=201)
+def growth_add_assessment(deal_id: str, data: dict[str, Any], user: User = Depends(require_roles(*WRITER_ROLES)), db: Session = Depends(get_db)):
+    deal = db.get(Deal, deal_id)
+    if not deal or deal.workflow == "Compliance Platform" or (user.role == "User" and deal.owner_id != user.id): raise HTTPException(404, "AI workflow deal not found.")
+    if not str(data.get("processArea", "")).strip() or not str(data.get("manualSteps", "")).strip(): raise HTTPException(400, "Process area and current manual steps are required.")
+    item = ProcessAssessment(deal_id=deal.id, process_area=str(data["processArea"])[:50], manual_steps=str(data["manualSteps"]), people_involved=max(0, int(data.get("peopleInvolved", 0))), hours_per_month=max(0, float(data.get("hoursPerMonth", 0))), monthly_cost=max(0, float(data.get("monthlyCost", 0))), current_systems=data.get("currentSystems"))
+    db.add(item); audit(db, user, "AI process assessment added", "ProcessAssessment", item.id, item.process_area); db.commit()
+    return {"id": item.id, "processArea": item.process_area, "manualSteps": item.manual_steps, "peopleInvolved": item.people_involved, "hoursPerMonth": float(item.hours_per_month), "currentSystems": item.current_systems}
+
+
+@app.post("/api/growth/deals/{deal_id}/roi", status_code=201)
+def growth_add_roi(deal_id: str, data: dict[str, Any], user: User = Depends(require_roles(*WRITER_ROLES)), db: Session = Depends(get_db)):
+    deal = db.get(Deal, deal_id)
+    if not deal or deal.workflow == "Compliance Platform" or (user.role == "User" and deal.owner_id != user.id): raise HTTPException(404, "AI workflow deal not found.")
+    name = str(data.get("metricName", "")).strip(); baseline = float(data.get("baselineValue", 0)); target = float(data.get("targetValue", 0))
+    if not name or baseline < 0 or target < 0: raise HTTPException(400, "Provide a metric name and valid non-negative values.")
+    item = ROIMetric(deal_id=deal.id, metric_name=name[:100], unit=str(data.get("unit", "value"))[:40], baseline_value=baseline, target_value=target, go_live_date=date.fromisoformat(data["goLiveDate"]) if data.get("goLiveDate") else None)
+    db.add(item); audit(db, user, "ROI baseline created", "ROIMetric", item.id, item.metric_name, new={"baseline": baseline, "target": target}); db.commit()
+    return {"id": item.id, "metricName": item.metric_name, "unit": item.unit, "baselineValue": baseline, "targetValue": target, "baselineLocked": item.is_baseline_locked}
+
+
+@app.post("/api/growth/deals/{deal_id}/training", status_code=201)
+def growth_add_training(deal_id: str, data: dict[str, Any], user: User = Depends(require_roles(*WRITER_ROLES)), db: Session = Depends(get_db)):
+    deal = db.get(Deal, deal_id)
+    if not deal or deal.workflow == "Compliance Platform" or (user.role == "User" and deal.owner_id != user.id): raise HTTPException(404, "AI workflow deal not found.")
+    topic = str(data.get("topic", "")).strip(); cohort = int(data.get("cohortSize", 0))
+    if not topic or cohort < 0: raise HTTPException(400, "Enter a training topic and a valid cohort size.")
+    item = TrainingProgram(deal_id=deal.id, topic=topic[:160], cohort_size=cohort, start_date=date.fromisoformat(data["startDate"]) if data.get("startDate") else None, end_date=date.fromisoformat(data["endDate"]) if data.get("endDate") else None)
+    db.add(item); audit(db, user, "Training program added", "TrainingProgram", item.id, item.topic); db.commit()
+    return {"id": item.id, "topic": item.topic, "cohortSize": item.cohort_size, "completionPercent": float(item.completion_percent)}
+
+
+@app.post("/api/growth/deals/{deal_id}/talent", status_code=201)
+def growth_add_talent(deal_id: str, data: dict[str, Any], user: User = Depends(require_roles(*WRITER_ROLES)), db: Session = Depends(get_db)):
+    deal = db.get(Deal, deal_id)
+    if not deal or deal.workflow == "Compliance Platform" or (user.role == "User" and deal.owner_id != user.id): raise HTTPException(404, "AI workflow deal not found.")
+    role_name = str(data.get("role", "")).strip(); count = int(data.get("numberRequested", 1))
+    if not role_name or count < 1: raise HTTPException(400, "Enter a talent role and request at least one person.")
+    item = TalentRequest(deal_id=deal.id, role=role_name[:160], number_requested=count, start_date=date.fromisoformat(data["startDate"]) if data.get("startDate") else None)
+    db.add(item); audit(db, user, "AI Foundry talent request added", "TalentRequest", item.id, item.role, new={"numberRequested": count}); db.commit()
+    return {"id": item.id, "role": item.role, "numberRequested": item.number_requested, "status": item.status}
+
+
+@app.patch("/api/growth/training/{training_id}")
+def growth_update_training(training_id: str, data: dict[str, Any], user: User = Depends(require_roles(*WRITER_ROLES)), db: Session = Depends(get_db)):
+    item = db.get(TrainingProgram, training_id); deal = db.get(Deal, item.deal_id) if item else None
+    if not item or not deal or (user.role == "User" and deal.owner_id != user.id): raise HTTPException(404, "Training program not found.")
+    if "completionPercent" in data:
+        progress = float(data["completionPercent"])
+        if progress < 0 or progress > 100: raise HTTPException(400, "Training progress must be between 0 and 100%.")
+        item.completion_percent = progress
+    if "feedback" in data: item.feedback = str(data["feedback"])[:2000] or None
+    if "startDate" in data: item.start_date = date.fromisoformat(data["startDate"]) if data["startDate"] else None
+    if "endDate" in data: item.end_date = date.fromisoformat(data["endDate"]) if data["endDate"] else None
+    audit(db, user, "Training progress updated", "TrainingProgram", item.id, item.topic, new={"completionPercent": float(item.completion_percent or 0), "feedback": item.feedback}); db.commit()
+    return {"id": item.id, "completionPercent": float(item.completion_percent or 0), "feedback": item.feedback}
+
+
+@app.patch("/api/growth/talent/{request_id}")
+def growth_update_talent(request_id: str, data: dict[str, Any], user: User = Depends(require_roles(*WRITER_ROLES)), db: Session = Depends(get_db)):
+    item = db.get(TalentRequest, request_id); deal = db.get(Deal, item.deal_id) if item else None
+    if not item or not deal or (user.role == "User" and deal.owner_id != user.id): raise HTTPException(404, "Talent request not found.")
+    status = str(data.get("status", item.status))
+    if status not in ("Requested", "In Progress", "Fulfilled", "Cancelled"): raise HTTPException(400, "Choose a valid talent request status.")
+    before = item.status; item.status = status
+    audit(db, user, "Talent request status updated", "TalentRequest", item.id, item.role, old=before, new=status); db.commit()
+    return {"id": item.id, "status": item.status}
+
+
+@app.patch("/api/growth/roi/{metric_id}")
+def growth_update_roi(metric_id: str, data: dict[str, Any], user: User = Depends(require_roles(*WRITER_ROLES)), db: Session = Depends(get_db)):
+    item = db.get(ROIMetric, metric_id)
+    if not item or (user.role == "User" and db.get(Deal, item.deal_id).owner_id != user.id): raise HTTPException(404, "ROI metric not found.")
+    if "baselineValue" in data or "targetValue" in data:
+        if item.is_baseline_locked: raise HTTPException(409, "The baseline is locked after go-live. Record a monthly actual instead.")
+        item.baseline_value = float(data.get("baselineValue", item.baseline_value)); item.target_value = float(data.get("targetValue", item.target_value))
+    if data.get("lockBaseline"):
+        if not data.get("goLiveDate") and not item.go_live_date: raise HTTPException(400, "Set the go-live date before locking the baseline.")
+        item.go_live_date = date.fromisoformat(data["goLiveDate"]) if data.get("goLiveDate") else item.go_live_date; item.is_baseline_locked = True
+    if "actualValue" in data:
+        if not item.is_baseline_locked: raise HTTPException(409, "Lock the baseline at go-live before entering monthly actuals.")
+        actual = float(data["actualValue"])
+        if actual < 0: raise HTTPException(400, "Monthly actual cannot be negative.")
+        period = date.fromisoformat(str(data.get("periodMonth", date.today().replace(day=1).isoformat())))
+        period = period.replace(day=1)
+        history = db.scalar(select(ROIActual).where(ROIActual.metric_id == item.id, ROIActual.period_month == period))
+        if history is None: history = ROIActual(metric_id=item.id, period_month=period, actual_value=actual, created_by_id=user.id); db.add(history)
+        else: history.actual_value = actual; history.created_by_id = user.id
+        item.actual_value = actual; item.period_month = period
+    audit(db, user, "ROI metric updated", "ROIMetric", item.id, item.metric_name, new={"baseline": float(item.baseline_value), "target": float(item.target_value), "actual": float(item.actual_value) if item.actual_value is not None else None, "baselineLocked": item.is_baseline_locked}); db.commit()
+    return {"id": item.id, "baselineLocked": item.is_baseline_locked, "actualValue": float(item.actual_value) if item.actual_value is not None else None}
+
+
+@app.get("/api/marketing/posts")
+def marketing_posts(user: User = Depends(require_roles(*MARKETING_ROLES)), db: Session = Depends(get_db)):
+    query = select(MarketingPost).order_by(MarketingPost.scheduled_date)
+    if user.role == "Marketing": query = query.where(MarketingPost.owner_id == user.id)
+    posts = db.scalars(query).all()
+    return [{"id": p.id, "scheduledDate": jsonable(p.scheduled_date), "pillar": p.pillar, "topic": p.topic, "format": p.format, "copy": p.copy, "visualUrl": p.visual_url, "ownerId": p.owner_id, "owner": db.get(User, p.owner_id).full_name, "status": p.status, "reviewComment": p.review_comment, "publishedUrl": p.published_url, "results": [{"daysAfterPublish": r.days_after_publish, "reach": r.reach, "likes": r.likes, "comments": r.comments, "shares": r.shares, "newFollowers": r.new_followers} for r in db.scalars(select(PostResult).where(PostResult.post_id == p.id)).all()]} for p in posts]
+
+
+@app.post("/api/marketing/posts", status_code=201)
+def marketing_create_post(data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead", "Marketing")), db: Session = Depends(get_db)):
+    try: scheduled = date.fromisoformat(str(data.get("scheduledDate", "")))
+    except ValueError: raise HTTPException(400, "Choose a valid scheduled date.")
+    topic = str(data.get("topic", "")).strip()
+    if not topic: raise HTTPException(400, "Post topic is required.")
+    if scheduled.weekday() not in (0, 2, 4): raise HTTPException(400, "Schedule company LinkedIn posts on Monday, Wednesday, or Friday.")
+    item = MarketingPost(scheduled_date=scheduled, pillar=str(data.get("pillar", "General"))[:80], topic=topic[:200], format=str(data.get("format", "Short post"))[:30], copy=str(data.get("copy", "")), visual_url=data.get("visualUrl"), owner_id=user.id, status="Draft")
+    db.add(item); audit(db, user, "Marketing post drafted", "MarketingPost", item.id, item.topic); db.commit()
+    return {"id": item.id, "scheduledDate": item.scheduled_date.isoformat(), "topic": item.topic, "status": item.status, "owner": user.full_name}
+
+
+@app.patch("/api/marketing/posts/{post_id}")
+def marketing_update_post(post_id: str, data: dict[str, Any], user: User = Depends(require_roles(*MARKETING_ROLES)), db: Session = Depends(get_db)):
+    item = db.get(MarketingPost, post_id)
+    if not item: raise HTTPException(404, "Marketing post not found.")
+    status = str(data.get("status", item.status)); transitions = {"Draft": {"In review"}, "Idea": {"Draft"}, "In review": {"Draft", "Approved"}, "Approved": {"Scheduled", "Draft"}, "Scheduled": {"Published", "Draft"}, "Published": set()}
+    if status != item.status and status not in transitions.get(item.status, set()): raise HTTPException(409, "That post status transition is not allowed.")
+    if status == "Approved" and user.role not in ("Administrator", "BDLead"): raise HTTPException(403, "Only a BD Lead or Administrator can approve content.")
+    if user.role == "Marketing" and item.owner_id != user.id: raise HTTPException(403, "You can only edit your own posts.")
+    before = {"status": item.status, "scheduledDate": item.scheduled_date.isoformat()}; item.status = status
+    if "reviewComment" in data: item.review_comment = data["reviewComment"]
+    if "scheduledDate" in data:
+        next_date = date.fromisoformat(data["scheduledDate"])
+        if next_date.weekday() not in (0, 2, 4): raise HTTPException(400, "Schedule company LinkedIn posts on Monday, Wednesday, or Friday.")
+        item.scheduled_date = next_date
+    if "publishedUrl" in data: item.published_url = data["publishedUrl"]
+    if status in ("In review", "Approved"): item.approver_id = user.id if status == "Approved" else item.approver_id
+    audit(db, user, "Marketing post updated", "MarketingPost", item.id, item.topic, before, {"status": status, "scheduledDate": item.scheduled_date.isoformat()}); db.commit()
+    return {"id": item.id, "status": item.status, "scheduledDate": item.scheduled_date.isoformat()}
+
+
+@app.post("/api/marketing/posts/{post_id}/results", status_code=201)
+def marketing_post_results(post_id: str, data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead", "Marketing")), db: Session = Depends(get_db)):
+    post = db.get(MarketingPost, post_id)
+    if not post or post.status != "Published": raise HTTPException(409, "Only published posts can have performance results.")
+    days = int(data.get("daysAfterPublish", 0))
+    if days not in (2, 7): raise HTTPException(400, "Record performance at T+2 or T+7 days.")
+    if post.scheduled_date + timedelta(days=days) > datetime.now(ZoneInfo("Asia/Kolkata")).date(): raise HTTPException(409, f"T+{days} results can be entered after the post has been live for {days} days.")
+    if user.role == "Marketing" and post.owner_id != user.id: raise HTTPException(403, "You can only update results for your own posts.")
+    result = db.scalar(select(PostResult).where(PostResult.post_id == post.id, PostResult.days_after_publish == days))
+    if result is None: result = PostResult(post_id=post.id, days_after_publish=days); db.add(result)
+    for key, attr in (("reach", "reach"), ("likes", "likes"), ("comments", "comments"), ("shares", "shares"), ("newFollowers", "new_followers")):
+        value = int(data.get(key, 0));
+        if value < 0: raise HTTPException(400, "Performance values cannot be negative.")
+        setattr(result, attr, value)
+    audit(db, user, "Marketing results saved", "PostResult", result.id, f"{post.topic} · T+{days}"); db.commit()
+    return {"id": result.id, "daysAfterPublish": days}
+
+
+@app.get("/api/weekly-plans")
+def weekly_plans(weekStart: str | None = None, user: User = Depends(require_roles("Administrator", "BDLead", "User", "Leader")), db: Session = Depends(get_db)):
+    query = select(WeeklyPlan).order_by(WeeklyPlan.week_start.desc())
+    if weekStart: query = query.where(WeeklyPlan.week_start == date.fromisoformat(weekStart))
+    if user.role == "User": query = query.where(WeeklyPlan.user_id == user.id)
+    return [{"id": p.id, "userId": p.user_id, "owner": db.get(User, p.user_id).full_name, "weekStart": p.week_start.isoformat(), "goals": p.goals, "blockers": p.blockers, "submitted": p.summary_locked_at is not None} for p in db.scalars(query).all()]
+
+
+@app.put("/api/weekly-plans/mine")
+def save_weekly_plan(data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead", "User")), db: Session = Depends(get_db)):
+    try: week = date.fromisoformat(str(data.get("weekStart", "")))
+    except ValueError: raise HTTPException(400, "Choose a valid week start date.")
+    item = db.scalar(select(WeeklyPlan).where(WeeklyPlan.user_id == user.id, WeeklyPlan.week_start == week))
+    if item is None: item = WeeklyPlan(user_id=user.id, week_start=week); db.add(item)
+    if item.summary_locked_at: raise HTTPException(409, "This submitted plan is locked. Ask a BD Lead to reopen it.")
+    goals = data.get("goals")
+    if not isinstance(goals, dict): raise HTTPException(400, "Goals must be supplied as a structured object.")
+    item.goals = goals; item.blockers = str(data.get("blockers", "")) or None
+    submitted = bool(data.get("submit"))
+    if submitted: item.summary_locked_at = datetime.now(timezone.utc)
+    audit(db, user, "Weekly plan submitted" if submitted else "Weekly plan saved", "WeeklyPlan", item.id, week.isoformat(), new={"goals": goals, "blockers": item.blockers}); db.commit()
+    return {"id": item.id, "weekStart": week.isoformat(), "submitted": submitted}
+
+
+@app.get("/api/outreach/sequences")
+def outreach_sequences(user: User = Depends(require_roles(*GROWTH_ROLES)), db: Session = Depends(get_db)):
+    rows = db.scalars(select(OutreachSequence).where(OutreachSequence.is_active.is_(True)).order_by(OutreachSequence.workflow, OutreachSequence.name)).all()
+    return [{"id": s.id, "name": s.name, "workflow": s.workflow, "steps": [{"stepNumber": step.step_number, "channel": step.activity_type, "daysAfterPrevious": step.days_after_previous, "templateId": step.template_id} for step in db.scalars(select(SequenceStep).where(SequenceStep.sequence_id == s.id).order_by(SequenceStep.step_number)).all()]} for s in rows]
+
+
+@app.patch("/api/outreach/sequences/{sequence_id}/steps/{step_number}")
+def update_outreach_step(sequence_id: str, step_number: int, data: dict[str, Any], user: User = Depends(require_roles("Administrator")), db: Session = Depends(get_db)):
+    sequence = db.get(OutreachSequence, sequence_id)
+    step = db.scalar(select(SequenceStep).where(SequenceStep.sequence_id == sequence_id, SequenceStep.step_number == step_number))
+    channel = str(data.get("channel", "")); days = int(data.get("daysAfterPrevious", -1))
+    if not sequence or not step: raise HTTPException(404, "Outreach sequence step not found.")
+    if channel not in ("Email", "LinkedIn", "Call", "WhatsApp") or not 0 <= days <= 90: raise HTTPException(400, "Choose a supported touch channel and a delay from 0 to 90 days.")
+    old = {"channel": step.activity_type, "daysAfterPrevious": step.days_after_previous}
+    step.activity_type = channel; step.days_after_previous = days
+    audit(db, user, "Outreach sequence cadence changed", "SequenceStep", step.id, f"{sequence.name} · Step {step_number}", old=old, new={"channel": channel, "daysAfterPrevious": days})
+    db.commit()
+    return {"sequenceId": sequence.id, "stepNumber": step.step_number, "channel": step.activity_type, "daysAfterPrevious": step.days_after_previous}
+
+
+@app.get("/api/outreach/templates")
+def outreach_templates(workflow: str | None = None, user: User = Depends(require_roles(*GROWTH_ROLES)), db: Session = Depends(get_db)):
+    query = select(MessageTemplate).where(MessageTemplate.is_active.is_(True)).order_by(MessageTemplate.workflow, MessageTemplate.sequence_step, MessageTemplate.version.desc())
+    if workflow: query = query.where(MessageTemplate.workflow == workflow)
+    return [{"id": t.id, "workflow": t.workflow, "channel": t.channel, "step": t.sequence_step, "name": t.name, "subject": t.subject, "body": t.body, "version": t.version} for t in db.scalars(query).all()]
+
+
+@app.post("/api/outreach/templates", status_code=201)
+def create_outreach_template(data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead")), db: Session = Depends(get_db)):
+    workflow = str(data.get("workflow", "")); channel = str(data.get("channel", "")); name = str(data.get("name", "")).strip(); body = str(data.get("body", "")).strip(); step = int(data.get("step", 1))
+    if workflow not in GROWTH_STAGES or channel not in ("Email", "LinkedIn", "Call", "WhatsApp") or not name or not body or step < 1: raise HTTPException(400, "Enter a supported workflow, channel, template name, step, and message body.")
+    latest = db.scalar(select(MessageTemplate).where(MessageTemplate.workflow == workflow, MessageTemplate.name == name, MessageTemplate.is_active.is_(True)).order_by(MessageTemplate.version.desc()))
+    version = (latest.version + 1) if latest else 1
+    if latest: latest.is_active = False
+    item = MessageTemplate(workflow=workflow, channel=channel, sequence_step=step, name=name[:120], subject=str(data.get("subject", ""))[:200] or None, body=body, version=version, updated_by_id=user.id)
+    db.add(item); db.flush()
+    for sequence_step in db.scalars(select(SequenceStep).join(OutreachSequence, OutreachSequence.id == SequenceStep.sequence_id).where(OutreachSequence.workflow == workflow, SequenceStep.step_number == step)).all():
+        sequence_step.template_id = item.id
+    audit(db, user, "Outreach template version created", "MessageTemplate", item.id, name, old={"version": latest.version} if latest else None, new={"workflow": workflow, "channel": channel, "step": step, "version": version}); db.commit()
+    return {"id": item.id, "workflow": item.workflow, "channel": item.channel, "step": item.sequence_step, "name": item.name, "subject": item.subject, "body": item.body, "version": item.version}
+
+
+@app.get("/api/outreach/enrollments")
+def outreach_enrollments(user: User = Depends(require_roles(*GROWTH_ROLES)), db: Session = Depends(get_db)):
+    query = select(SequenceEnrollment).order_by(SequenceEnrollment.started_at.desc())
+    if user.role == "User": query = query.where(SequenceEnrollment.owner_id == user.id)
+    rows = db.scalars(query).all(); result = []
+    for item in rows:
+        sequence = db.get(OutreachSequence, item.sequence_id); account = db.get(Account, item.account_id); contact = db.get(Contact, item.contact_id)
+        if sequence and account and contact: result.append({"id": item.id, "account": account.name, "contact": contact.full_name, "workflow": sequence.workflow, "status": item.status, "stepNumber": item.next_step_number, "dueAt": jsonable(item.next_due_at), "startedAt": jsonable(item.started_at)})
+    return result
+
+
+@app.post("/api/outreach/enrollments", status_code=201)
+def outreach_enroll(data: dict[str, Any], user: User = Depends(require_roles(*WRITER_ROLES)), db: Session = Depends(get_db)):
+    sequence = db.get(OutreachSequence, data.get("sequenceId")); contact = db.get(Contact, data.get("contactId")); account = db.get(Account, data.get("accountId"))
+    if not sequence or not sequence.is_active or not contact or not account or contact.account_id != account.id: raise HTTPException(400, "Choose an active sequence and a valid matching account and contact.")
+    if user.role == "User" and contact.owner_id != user.id: raise HTTPException(403, "You can only enroll your own contacts.")
+    if db.scalar(select(SequenceEnrollment.id).where(SequenceEnrollment.account_id == account.id, SequenceEnrollment.status == "Active")): raise HTTPException(409, "This account already has an active outreach sequence.")
+    now = datetime.now(timezone.utc)
+    item = SequenceEnrollment(sequence_id=sequence.id, account_id=account.id, contact_id=contact.id, owner_id=user.id, started_at=now, next_step_number=1, next_due_at=next_outreach_due(db, now, 0))
+    db.add(item); audit(db, user, "Contact enrolled in outreach sequence", "SequenceEnrollment", item.id, contact.full_name, new=sequence.name); db.commit()
+    return {"id": item.id, "status": item.status, "stepNumber": item.next_step_number, "dueAt": jsonable(item.next_due_at), "sequence": sequence.name}
+
+
+@app.patch("/api/outreach/enrollments/{enrollment_id}")
+def outreach_update_enrollment(enrollment_id: str, data: dict[str, Any], user: User = Depends(require_roles(*WRITER_ROLES)), db: Session = Depends(get_db)):
+    item = db.get(SequenceEnrollment, enrollment_id)
+    if not item or (user.role == "User" and item.owner_id != user.id): raise HTTPException(404, "Outreach enrollment not found.")
+    status = str(data.get("status", ""))
+    if status not in ("Active", "Paused", "Nurture", "Complete"): raise HTTPException(400, "Choose Active, Paused, Nurture, or Complete.")
+    item.status = status
+    if status != "Active": item.next_due_at = None
+    else:
+        step = db.scalar(select(SequenceStep).where(SequenceStep.sequence_id == item.sequence_id, SequenceStep.step_number == item.next_step_number))
+        item.next_due_at = next_outreach_due(db, datetime.now(timezone.utc), step.days_after_previous if step else 0)
+    audit(db, user, "Outreach sequence status changed", "SequenceEnrollment", item.id, new=status); db.commit()
+    return {"id": item.id, "status": item.status, "dueAt": jsonable(item.next_due_at)}
+
+
+@app.get("/api/outreach/due")
+def outreach_due(user: User = Depends(require_roles(*GROWTH_ROLES)), db: Session = Depends(get_db)):
+    now = datetime.now(timezone.utc); query = select(SequenceEnrollment).where(SequenceEnrollment.status == "Active", SequenceEnrollment.next_due_at <= now).order_by(SequenceEnrollment.next_due_at)
+    if user.role == "User": query = query.where(SequenceEnrollment.owner_id == user.id)
+    return [{"id": e.id, "account": db.get(Account, e.account_id).name, "contact": db.get(Contact, e.contact_id).full_name, "dueAt": jsonable(e.next_due_at), "stepNumber": e.next_step_number} for e in db.scalars(query).all()]
+
+
+@app.post("/api/meetings/{activity_id}/pause-outreach")
+def pause_outreach_for_meeting(activity_id: str, user: User = Depends(require_roles(*WRITER_ROLES)), db: Session = Depends(get_db)):
+    meeting = db.get(Activity, activity_id)
+    if not meeting or not meeting.type.startswith("Meeting"): raise HTTPException(404, "Meeting not found.")
+    contact = db.get(Contact, meeting.contact_id)
+    if user.role == "User" and contact.owner_id != user.id: raise HTTPException(404, "Meeting not found.")
+    rows = db.scalars(select(SequenceEnrollment).where(SequenceEnrollment.account_id == contact.account_id, SequenceEnrollment.status == "Active")).all()
+    for enrollment in rows:
+        enrollment.status = "Paused"; audit(db, user, "Outreach paused for booked meeting", "SequenceEnrollment", enrollment.id, contact.account.name)
+    db.commit(); return {"paused": len(rows)}
 
 
 

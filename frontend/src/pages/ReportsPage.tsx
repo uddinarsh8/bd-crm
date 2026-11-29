@@ -66,10 +66,14 @@ interface ApiReport {
   quietContacts: Array<{ id: string; fullName: string; designation: string | null; owner: string; lastActivityAt: string | null }>;
   hierarchy: Array<{ id: string; fullName: string; designation: string | null; relationshipRating: string; reportsToId: string | null; reportsTo: string | null }>;
 }
+type GrowthDealReport = { id:string; title:string; account:string; workflow:string; stage:string; status:string; estimatedValue?:number; value?:number; roi:Array<{metricName?:string;name?:string;unit:string;baselineValue?:number;baseline?:number;targetValue?:number;target?:number;actualValue?:number|null;actual?:number|null}> };
+type GrowthPostReport = { id:string; topic:string; status:string; results:Array<{daysAfterPublish?:number;days?:number;reach:number;likes:number;comments:number;shares:number;newFollowers?:number;followers?:number}> };
 
 export default function ReportsPage() {
   const { contacts, activities, tasks, requirements, role, userName, addAudit } = useApp();
   const [apiReport, setApiReport] = useState<ApiReport | null>(null);
+  const [growthDeals, setGrowthDeals] = useState<GrowthDealReport[]>([]);
+  const [growthPosts, setGrowthPosts] = useState<GrowthPostReport[]>([]);
   const [reportError, setReportError] = useState('');
   const [activityDays, setActivityDays] = useState<7 | 30>(30);
   useEffect(() => {
@@ -80,6 +84,19 @@ export default function ReportsPage() {
     const timer = window.setInterval(load, 30000);
     return () => { active = false; window.clearInterval(timer); };
   }, []);
+  useEffect(() => {
+    if (apiEnabled) {
+      let active=true;
+      const load=async()=>{
+        const requests:Promise<void>[]=[];
+        if(role!=='Marketing') requests.push(apiRequest<GrowthDealReport[]>('/api/growth/deals').then(rows=>{if(active)setGrowthDeals(rows)}).catch(()=>undefined));
+        if(role==='Administrator'||role==='BD Lead'||role==='Leader') requests.push(apiRequest<GrowthPostReport[]>('/api/marketing/posts').then(rows=>{if(active)setGrowthPosts(rows)}).catch(()=>undefined));
+        await Promise.all(requests);
+      };
+      void load(); return ()=>{active=false};
+    }
+    try { const raw=localStorage.getItem('bdcrm-gostack-mvp-v1'); if(raw){const saved=JSON.parse(raw);setGrowthDeals(saved.deals??[]);setGrowthPosts(saved.posts??[])} } catch { /* keep report panels empty if demo data is invalid */ }
+  },[role]);
   const today = apiReport?.today || dayKey(new Date());
   const quietCutoff = dayKey(new Date(Date.now() - 30 * 86400000));
   const weekStartDate = new Date(); weekStartDate.setDate(weekStartDate.getDate() - 6);
@@ -107,6 +124,10 @@ export default function ReportsPage() {
   const reportQuiet = apiReport?.quietContacts || quiet.map(contact => ({ id: contact.id, fullName: contact.fullName, designation: contact.designation, owner: contact.bdOwner, lastActivityAt: contact.lastContact || null }));
   const reportHierarchy = apiReport?.hierarchy || visibleContacts.map(contact => ({ id: contact.id, fullName: contact.fullName, designation: contact.designation, relationshipRating: contact.relationshipStatus, reportsToId: null, reportsTo: contact.reportsTo || null }));
   const lastUpdated = useMemo(() => (apiReport?.latestRecordAt?.slice(0, 10) && apiReport.latestRecordAt.slice(0, 10) <= today) ? apiReport.latestRecordAt.slice(0, 10) : (() => { const dates = [...visibleActivities.map(activity => activity.date), ...visibleRequirements.map(requirement => requirement.dateReceived)].filter(date => date <= today).sort(); return dates[dates.length - 1] || 'No activity yet'; })(), [apiReport, visibleActivities, visibleRequirements, today]);
+  const openDeals=growthDeals.filter(deal=>deal.status==='Open');
+  const workflowBreakdown=[...new Set(growthDeals.map(deal=>deal.workflow))].map(workflow=>({workflow,count:openDeals.filter(deal=>deal.workflow===workflow).length,value:openDeals.filter(deal=>deal.workflow===workflow).reduce((sum,deal)=>sum+Number(deal.estimatedValue??deal.value??0),0)}));
+  const roiMetrics=growthDeals.flatMap(deal=>deal.roi.map(metric=>({deal:deal.title,name:metric.metricName??metric.name??'ROI measure',unit:metric.unit,baseline:Number(metric.baselineValue??metric.baseline??0),target:Number(metric.targetValue??metric.target??0),actual:metric.actualValue??metric.actual??null})));
+  const postResults=growthPosts.flatMap(post=>post.results.map(result=>({topic:post.topic,days:result.daysAfterPublish??result.days??0,reach:result.reach,likes:result.likes,comments:result.comments,shares:result.shares,followers:result.newFollowers??result.followers??0})));
 
   async function exportReport() {
     if (apiEnabled) { try { await apiDownload('/api/exports/reports/dashboard.csv', 'bd-crm-reports.csv'); } catch (error) { window.alert(error instanceof Error ? error.message : 'Export could not be downloaded.'); } return; }
@@ -141,6 +162,7 @@ export default function ReportsPage() {
 
       <section className="report-card"><div className="report-card-heading"><div><div className="import-eyebrow">STAKEHOLDER COVERAGE</div><h2 className="report-section-title"><Network size={15}/>Reporting hierarchy</h2></div><Link to="/contacts" className="panel-link">All contacts <ArrowRight size={13} /></Link></div><div className="org-report-list">{reportHierarchy.map(contact => <Link to={`/contacts/${contact.id}`} className={`org-report-row ${contact.reportsTo ? 'is-child' : ''}`} key={contact.id}><span className="org-branch">{contact.reportsTo ? '↳' : '•'}</span><span className="org-report-person"><b>{contact.fullName}</b><small>{contact.designation}</small></span><span className="org-report-status">{contact.relationshipRating}</span><small className="org-reports-to">{contact.reportsTo ? `Reports to ${contact.reportsTo}` : 'Top of branch'}</small></Link>)}</div></section>
     </div>
+    <section className="mt-5 space-y-3"><div><div className="import-eyebrow">INTEGRATED WORKFLOWS</div><h2 className="text-lg font-bold">Sales, delivery, and marketing snapshot</h2></div><div className="grid gap-4 xl:grid-cols-3"><article className="report-card"><div className="report-card-heading"><div><h3 className="report-section-title"><BriefcaseBusiness size={15}/>Opportunity pipeline</h3><p className="text-xs text-muted">Open opportunities by workflow</p></div><Link className="panel-link" to="/deals">View deals <ArrowRight size={13}/></Link></div>{workflowBreakdown.length?workflowBreakdown.map(row=><div key={row.workflow} className="flex items-center justify-between border-b border-slate-100 py-2 text-sm"><span>{row.workflow}<small className="ml-2 text-slate-400">{row.count} open</small></span><b>{money(row.value)}</b></div>):<div className="report-empty">No sales opportunities recorded yet.</div>}</article><article className="report-card"><div className="report-card-heading"><div><h3 className="report-section-title"><ActivityIcon size={15}/>AI delivery ROI</h3><p className="text-xs text-muted">Locked baseline, target, and latest actual</p></div><Link className="panel-link" to="/ai-delivery">View delivery <ArrowRight size={13}/></Link></div>{roiMetrics.length?roiMetrics.slice(0,6).map((row,index)=><div key={`${row.deal}-${row.name}-${index}`} className="border-b border-slate-100 py-2 text-sm"><b>{row.name}</b><small className="block text-slate-500">{row.deal}</small><span className="text-xs text-slate-500">Baseline {row.baseline} {row.unit} · Target {row.target} {row.unit} · Actual {row.actual==null?'Not reported':`${row.actual} ${row.unit}`}</span></div>):<div className="report-empty">No AI delivery ROI measures recorded yet.</div>}</article>{role!=='User'&&role!=='Marketing'&&<article className="report-card"><div className="report-card-heading"><div><h3 className="report-section-title"><ActivityIcon size={15}/>LinkedIn content results</h3><p className="text-xs text-muted">Published-post performance at T+2 and T+7</p></div><Link className="panel-link" to="/marketing">View calendar <ArrowRight size={13}/></Link></div>{postResults.length?postResults.slice(0,6).map((row,index)=><div key={`${row.topic}-${row.days}-${index}`} className="border-b border-slate-100 py-2 text-sm"><b>{row.topic}</b><small className="block text-slate-500">T+{row.days}: {row.reach.toLocaleString()} reach · {row.likes} likes · {row.comments} comments · {row.shares} shares · +{row.followers} followers</small></div>):<div className="report-empty">No published-post results recorded yet.</div>}</article>}</div></section>
     <p className="mt-3 text-xs text-muted">Figures reflect the records available to your role. Connected CRM report totals and chart data are calculated by the server and refresh automatically.</p>
   </div>;
 }

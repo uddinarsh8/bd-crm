@@ -1,19 +1,20 @@
 ﻿import { useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Activity, BarChart3, Bell, Building2, CalendarDays, CheckSquare, FileText, GitBranch, HelpCircle, History, LayoutDashboard, LogOut, Menu, Search, Settings2, Upload, Users, X } from 'lucide-react';
+import { Activity, BarChart3, Bell, Building2, CalendarDays, CheckSquare, FileText, GitBranch, HelpCircle, History, LayoutDashboard, LogOut, Menu, Search, Settings2, Upload, Users, X, BriefcaseBusiness, Megaphone, Target, ClipboardList, Sparkles } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 
 const GROUPS = [
   { label: 'WORKSPACE', items: [['/', 'Dashboard', LayoutDashboard], ['/accounts', 'Accounts', Building2], ['/contacts', 'Contacts', Users]] },
   { label: 'ACTIVITY', items: [['/activities', 'Activities', Activity], ['/follow-ups', 'Follow-ups', CheckSquare], ['/meetings', 'Meetings', CalendarDays]] },
-  { label: 'GROWTH', items: [['/requirements', 'Requirements', FileText], ['/pipeline', 'Pipeline', GitBranch], ['/reports', 'Reports', BarChart3]] },
+  { label: 'GROWTH', items: [['/requirements', 'Requirements', FileText], ['/pipeline', 'Pipeline', GitBranch], ['/deals', 'Deals', BriefcaseBusiness], ['/reports', 'Reports', BarChart3]] },
+  { label: 'GO-TO-MARKET', items: [['/outreach', 'Outreach', Target], ['/ai-delivery', 'AI Delivery', Sparkles], ['/marketing', 'Marketing', Megaphone], ['/weekly-plan', 'Weekly Plan', ClipboardList]] },
   { label: 'TOOLS', items: [['/import', 'Data Import', Upload], ['/audit', 'Audit History', History], ['/admin', 'Administration', Settings2]] },
 ] as const;
 
 const TITLES: Record<string, string> = {
   '/': 'Dashboard', '/accounts': 'Accounts', '/contacts': 'Contacts', '/activities': 'Activities',
   '/follow-ups': 'Follow-ups', '/meetings': 'Meetings', '/requirements': 'Requirements',
-  '/pipeline': 'Pipeline', '/reports': 'Reports', '/import': 'Data Import', '/audit': 'Audit History', '/admin': 'Administration',
+  '/pipeline': 'Pipeline', '/deals': 'Deals', '/outreach': 'Outreach', '/ai-delivery': 'AI Delivery', '/marketing': 'Marketing', '/weekly-plan': 'Weekly Plan', '/reports': 'Reports', '/import': 'Data Import', '/audit': 'Audit History', '/admin': 'Administration',
 };
 
 export default function Layout() {
@@ -30,9 +31,9 @@ export default function Layout() {
   const overdueCount = permittedTasks.filter(task => task.status !== 'Completed' && task.dueDate < todayKey).length;
   function signOut() { if (apiMode) sessionStorage.clear(); else ['bdcrm-demo-session','bdcrm-demo-role','bdcrm-demo-name'].forEach(key => sessionStorage.removeItem(key)); window.location.href = '/login'; }
   const searchTerm = search.trim().toLowerCase();
-  const searchContacts = searchTerm ? contacts.filter(contact => (role !== 'User' || contact.bdOwner === userName) && `${contact.fullName} ${contact.account} ${contact.designation} ${contact.vertical}`.toLowerCase().includes(searchTerm)).slice(0, 5) : [];
-  const searchAccounts = searchTerm ? accounts.filter(account => account.name.toLowerCase().includes(searchTerm)).slice(0, 3) : [];
-  const searchRequirements = searchTerm ? requirements.filter(requirement => (role !== 'User' || requirement.bdOwner === userName) && `${requirement.reqCode} ${requirement.roleTitle} ${requirement.raisedBy}`.toLowerCase().includes(searchTerm)).slice(0, 3) : [];
+  const searchContacts = searchTerm && role !== 'Marketing' ? contacts.filter(contact => (role !== 'User' || contact.bdOwner === userName) && `${contact.fullName} ${contact.account} ${contact.designation} ${contact.vertical}`.toLowerCase().includes(searchTerm)).slice(0, 5) : [];
+  const searchAccounts = searchTerm && role !== 'Marketing' ? accounts.filter(account => account.name.toLowerCase().includes(searchTerm)).slice(0, 3) : [];
+  const searchRequirements = searchTerm && role !== 'Marketing' ? requirements.filter(requirement => (role !== 'User' || requirement.bdOwner === userName) && `${requirement.reqCode} ${requirement.roleTitle} ${requirement.raisedBy}`.toLowerCase().includes(searchTerm)).slice(0, 3) : [];
 
   return <div className="app-shell min-h-screen">
     <aside className={`sidebar fixed inset-y-0 left-0 z-20 flex flex-col text-slate-200 ${menuOpen ? 'sidebar-open' : ''}`}>
@@ -45,7 +46,7 @@ export default function Layout() {
       <nav className="sidebar-nav flex-1 overflow-y-auto">
         {GROUPS.map(group => <section className="nav-group" key={group.label}>
           <div className="nav-caption">{group.label}</div>
-          {group.items.filter(([path]) => (path !== '/audit' && path !== '/admin') || canAdmin).map(([path, label, Icon]) =>
+          {group.items.filter(([path]) => ((path !== '/audit' && path !== '/admin') || canAdmin) && (role !== 'Marketing' || path === '/marketing') && (path !== '/marketing' || !['User','Leader'].includes(role))).map(([path, label, Icon]) =>
             <NavLink end={path === '/'} key={path} to={path} onClick={() => setMenuOpen(false)} className={({ isActive }) => `nav-link ${isActive ? 'is-active' : ''}`}>
               <Icon size={17} strokeWidth={1.8} /><span>{label}</span>
               {path === '/follow-ups' && overdueCount > 0 && <span className="nav-count">{overdueCount}</span>}
