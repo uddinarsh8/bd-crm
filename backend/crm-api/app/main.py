@@ -17,7 +17,7 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import Base, engine, get_db
@@ -172,7 +172,27 @@ def default_margin(db: Session, engagement_type: str) -> float:
 
 
 @app.get("/health")
-def health(): return {"ok": True, "service": "BD CRM FastAPI", "database": "PostgreSQL"}
+def health(db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(503, "CRM database is unavailable.") from exc
+    return {"ok": True, "service": "BD CRM FastAPI", "database": "connected"}
+
+
+@app.get("/api/internal/notifications/run", include_in_schema=False)
+def run_scheduled_notifications(authorization: str | None = Header(default=None)):
+    """Vercel Cron entry point; the worker itself sends only due India-time digests."""
+    if not settings.cron_secret:
+        raise HTTPException(503, "Scheduled notifications are not configured.")
+    expected = f"Bearer {settings.cron_secret}"
+    if not authorization or not hmac.compare_digest(authorization, expected):
+        raise HTTPException(401, "Unauthorized.")
+    from app.worker import run_due_notifications
+
+    run_due_notifications()
+    return {"ok": True, "message": "Scheduled notification check completed."}
 
 
 @app.post("/api/auth/bootstrap-admin", status_code=201)

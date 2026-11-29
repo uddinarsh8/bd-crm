@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     frontend_base_url: str = "http://localhost:5173"
     allowed_origins: str = "http://localhost:5173"
     bootstrap_key: str = ""
+    cron_secret: str = ""
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_username: str = ""

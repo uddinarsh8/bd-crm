@@ -35,7 +35,7 @@ Generated folders and local secrets such as `node_modules`, `dist`, `.venv`, `.e
 - Python FastAPI for CRM rules, sign-in, roles, imports, audit history, reports, and notifications.
 - PostgreSQL with SQLAlchemy and Alembic for shared CRM data and versioned schema changes.
 - A separate Python FastAPI service is reserved for optional AI features. It currently exposes only a health endpoint and has no CRM database access.
-- Vercel can host the frontend; the API and PostgreSQL database need a separate host.
+- Vercel hosts the frontend. The FastAPI API can be deployed as a separate Vercel project, with PostgreSQL hosted by Neon for a small shared demo.
 
 ## Run the browser demo
 
@@ -49,7 +49,7 @@ Without `VITE_API_URL`, the app uses sample personas and saves demo changes in t
 
 ## Run the FastAPI CRM backend locally
 
-Install Python 3.12 and PostgreSQL. Then run from the repository root:
+Install Python 3.12 and PostgreSQL (or use a hosted PostgreSQL URL). Then run from the repository root:
 
 ```powershell
 cd backend/crm-api
@@ -84,6 +84,8 @@ VITE_API_URL=http://localhost:8000
 ```
 
 Configure `ALLOWED_ORIGINS` with the frontend origin. PostgreSQL must be reachable from the API host; the browser never accesses the database directly.
+
+For a hosted demo, follow [the FastAPI and free database deployment guide](backend/crm-api/README.md). The production setup needs a Neon PostgreSQL project, a separate Vercel project rooted at `backend/crm-api`, and its HTTPS URL configured as `VITE_API_URL` in the frontend Vercel project. The optional AI service is not required for the CRM API and is not part of this deployment.
 
 ## Workflows and status
 
