@@ -210,12 +210,12 @@ def bootstrap_admin(data: dict[str, Any], db: Session = Depends(get_db)):
 def login(data: dict[str, Any], request: Request, db: Session = Depends(get_db)):
     email = str(data.get("email", "")).strip().lower(); user = db.scalar(select(User).where(User.email == email)); now = datetime.now(timezone.utc)
     if user is None or not user.is_active:
-        audit(db, None, "Failed login", "User", key=email, new="Invalid credentials"); db.commit(); raise HTTPException(401, "Invalid email or password.")
+        audit(db, None, "Failed login", "User", key=email, new="Invalid credentials"); db.commit(); raise HTTPException(401, "Incorrect email or password. Please try again.")
     if user.locked_until and user.locked_until > now: raise HTTPException(423, "Account is temporarily locked. Try again later.")
     if not verify_password(str(data.get("password", "")), user.password_hash):
         user.failed_login_attempts += 1
         if user.failed_login_attempts >= 5: user.locked_until = now + timedelta(minutes=15); user.failed_login_attempts = 0
-        audit(db, user, "Failed login", "User", user.id, email, new="Account locked for 15 minutes" if user.locked_until else "Invalid credentials"); db.commit(); raise HTTPException(401, "Invalid email or password.")
+        audit(db, user, "Failed login", "User", user.id, email, new="Account locked for 15 minutes" if user.locked_until else "Invalid credentials"); db.commit(); raise HTTPException(401, "Incorrect email or password. Please try again.")
     user.failed_login_attempts = 0; user.locked_until = None; user.last_activity_at = now
     token = encode_token({"sub": user.id, "role": user.role, "name": user.full_name, "ver": user.token_version, "iss": settings.jwt_issuer, "aud": settings.jwt_audience, "iat": int(now.timestamp()), "exp": int((now + timedelta(hours=8)).timestamp())})
     audit(db, user, "Login", "User", user.id, email, new="Succeeded"); db.commit()

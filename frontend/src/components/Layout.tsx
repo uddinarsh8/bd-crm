@@ -34,7 +34,7 @@ export default function Layout() {
   const searchContacts = searchTerm && role !== 'Marketing' ? contacts.filter(contact => (role !== 'User' || contact.bdOwner === userName) && `${contact.fullName} ${contact.account} ${contact.designation} ${contact.vertical}`.toLowerCase().includes(searchTerm)).slice(0, 5) : [];
   const searchAccounts = searchTerm && role !== 'Marketing' ? accounts.filter(account => account.name.toLowerCase().includes(searchTerm)).slice(0, 3) : [];
   const searchRequirements = searchTerm && role !== 'Marketing' ? requirements.filter(requirement => (role !== 'User' || requirement.bdOwner === userName) && `${requirement.reqCode} ${requirement.roleTitle} ${requirement.raisedBy}`.toLowerCase().includes(searchTerm)).slice(0, 3) : [];
-  const visibleGroups = GROUPS.map(group => ({ ...group, items: group.items.filter(([path]) => ((path !== '/audit' && path !== '/admin') || canAdmin) && (role !== 'Marketing' || path === '/' || path === '/marketing') && (path !== '/marketing' || !['User','Leader'].includes(role))) })).filter(group => group.items.length > 0);
+  const visibleGroups = GROUPS.map(group => ({ ...group, items: group.items.filter(([path]) => ((path !== '/audit' && path !== '/admin') || canAdmin) && (role !== 'Marketing' || path === '/' || path === '/marketing') && (path !== '/marketing' || role !== 'User')) })).filter(group => group.items.length > 0);
 
   return <div className="app-shell min-h-screen">
     <aside className={`sidebar fixed inset-y-0 left-0 z-20 flex flex-col text-slate-200 ${menuOpen ? 'sidebar-open' : ''}`}>

@@ -23,7 +23,11 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
     // duplicate-confirmation and other structured errors work like API mode expects.
     const detail = payload.detail && typeof payload.detail === 'object' ? payload.detail as Record<string, unknown> : {};
     const normalized = { ...detail, ...payload };
-    throw new ApiError(String(normalized.error ?? normalized.message ?? `Request failed (${response.status}).`), response.status, normalized);
+    const detailMessage = typeof normalized.detail === 'string' ? normalized.detail : undefined;
+    const fallbackMessage = response.status === 401 && path === '/api/auth/login'
+      ? 'Incorrect email or password. Please try again.'
+      : `Request failed (${response.status}).`;
+    throw new ApiError(String(normalized.error ?? normalized.message ?? detailMessage ?? fallbackMessage), response.status, normalized);
   }
   return payload as T;
 }
