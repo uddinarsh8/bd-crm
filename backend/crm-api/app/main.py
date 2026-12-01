@@ -1214,7 +1214,7 @@ def save_weekly_plan(data: dict[str, Any], user: User = Depends(require_roles("A
     except ValueError: raise HTTPException(400, "Choose a valid week start date.")
     item = db.scalar(select(WeeklyPlan).where(WeeklyPlan.user_id == user.id, WeeklyPlan.week_start == week))
     if item is None: item = WeeklyPlan(user_id=user.id, week_start=week); db.add(item)
-    if item.summary_locked_at: raise HTTPException(409, "This submitted plan is locked. Ask a BD Lead to reopen it.")
+    if item.summary_locked_at: raise HTTPException(409, "This submitted plan is locked. A BD Lead must reopen it before it can be changed.")
     goals = data.get("goals")
     if not isinstance(goals, dict): raise HTTPException(400, "Goals must be supplied as a structured object.")
     item.goals = goals; item.blockers = str(data.get("blockers", "")) or None
@@ -1222,6 +1222,18 @@ def save_weekly_plan(data: dict[str, Any], user: User = Depends(require_roles("A
     if submitted: item.summary_locked_at = datetime.now(timezone.utc)
     audit(db, user, "Weekly plan submitted" if submitted else "Weekly plan saved", "WeeklyPlan", item.id, week.isoformat(), new={"goals": goals, "blockers": item.blockers}); db.commit()
     return {"id": item.id, "weekStart": week.isoformat(), "submitted": submitted}
+
+
+@app.patch("/api/weekly-plans/{plan_id}/reopen")
+def reopen_weekly_plan(plan_id: str, user: User = Depends(require_roles("Administrator", "BDLead")), db: Session = Depends(get_db)):
+    item = db.get(WeeklyPlan, plan_id)
+    if item is None: raise HTTPException(404, "Weekly plan not found.")
+    if item.summary_locked_at is None: raise HTTPException(409, "This weekly plan is already open for editing.")
+    item.summary_locked_at = None
+    owner = db.get(User, item.user_id)
+    audit(db, user, "Weekly plan reopened", "WeeklyPlan", item.id, item.week_start.isoformat(), old={"submitted": True}, new={"submitted": False, "owner": owner.full_name if owner else None})
+    db.commit()
+    return {"id": item.id, "weekStart": item.week_start.isoformat(), "submitted": False}
 
 
 @app.get("/api/outreach/sequences")
