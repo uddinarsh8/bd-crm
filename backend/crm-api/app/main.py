@@ -279,14 +279,15 @@ def accounts(user: User = Depends(caller), db: Session = Depends(get_db)):
 
 
 @app.post("/api/accounts", status_code=201)
-def create_account(data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead")), db: Session = Depends(get_db)):
+def create_account(data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead", "User")), db: Session = Depends(get_db)):
     name = str(data.get("name", "")).strip()
     if not name or len(name) > 160: raise HTTPException(400, "Account name is required and must be at most 160 characters.")
     if data.get("status", "Active") not in ("Active", "Inactive"): raise HTTPException(400, "Account status must be Active or Inactive.")
     if db.scalar(select(Account.id).where(func_lower(Account.name) == name.lower())): raise HTTPException(409, "This account already exists.")
     workflows = data.get("workflows", [])
     if not isinstance(workflows, list) or any(x not in ("Compliance Platform", "AI Transformation", "AI Foundry", "Recruitment") for x in workflows): raise HTTPException(400, "Choose supported business workflows.")
-    item = Account(name=name, description=data.get("description"), status=data.get("status", "Active"), segment=data.get("segment"), sub_segment=data.get("subSegment"), city=data.get("city"), company_size=data.get("companySize"), aum=data.get("aum"), owner_id=data.get("ownerId"), workflows=workflows); db.add(item); db.flush(); audit(db, user, "Account created", "Account", item.id, item.name, new={"name": item.name, "status": item.status, "segment": item.segment, "workflows": workflows}); db.commit()
+    owner_id = user.id if user.role == "User" else data.get("ownerId")
+    item = Account(name=name, description=data.get("description"), status=data.get("status", "Active"), segment=data.get("segment"), sub_segment=data.get("subSegment"), city=data.get("city"), company_size=data.get("companySize"), aum=data.get("aum"), owner_id=owner_id, workflows=workflows); db.add(item); db.flush(); audit(db, user, "Account created", "Account", item.id, item.name, new={"name": item.name, "status": item.status, "segment": item.segment, "workflows": workflows}); db.commit()
     return {"id": item.id, "name": item.name, "status": item.status, "description": item.description, "segment": item.segment, "subSegment": item.sub_segment, "city": item.city, "companySize": item.company_size, "aum": float(item.aum) if item.aum is not None else None, "ownerId": item.owner_id, "workflows": item.workflows}
 
 
