@@ -2,10 +2,18 @@ import type { Account, Requirement } from '../types';
 
 export type BusinessFlow = 'recruitment' | 'solutions';
 
+const SOLUTION_WORKFLOWS = new Set([
+  'tech solutions',
+  'technology solutions',
+  'compliance platform',
+  'ai transformation',
+  'ai foundry',
+]);
+
 export function techSolutionAccountNames(accounts: Account[], requirements: Requirement[]): Set<string> {
   const names = new Set<string>();
   for (const account of accounts) {
-    if (account.workflows?.some(workflow => ['tech solutions', 'technology solutions'].includes(workflow.trim().toLowerCase()))) {
+    if (account.workflows?.some(workflow => SOLUTION_WORKFLOWS.has(workflow.trim().toLowerCase()))) {
       names.add(account.name.toLowerCase());
     }
   }

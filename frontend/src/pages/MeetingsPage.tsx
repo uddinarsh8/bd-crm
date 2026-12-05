@@ -61,8 +61,11 @@ export default function MeetingsPage() {
     setActivities(current => current.filter(item => item.id !== meeting.id));
     addAudit({ action: 'Meeting deleted', entityType: 'Activity', recordId: meeting.id, previousValue: JSON.stringify({ date: meeting.date, summary: meeting.summary }) }); notify('Meeting deleted.');
   }
-  const upcoming = meetings.filter(meeting => meeting.date >= today).sort((a, b) => a.date.localeCompare(b.date));
-  const past = meetings.filter(meeting => meeting.date < today).sort((a, b) => b.date.localeCompare(a.date));
+  // Cancelled meetings remain visible in the calendar history, but must not be
+  // counted as upcoming or completed in the meeting lists.
+  const activeMeetings = meetings.filter(meeting => meeting.status !== 'Cancelled');
+  const upcoming = activeMeetings.filter(meeting => meeting.date >= today).sort((a, b) => a.date.localeCompare(b.date));
+  const past = activeMeetings.filter(meeting => meeting.date < today).sort((a, b) => b.date.localeCompare(a.date));
   const render = (meeting: typeof meetings[number], scheduled: boolean) => <article className={`meeting-card ${scheduled ? 'meeting-upcoming' : ''}`} key={meeting.id}><div className="meeting-date"><b>{new Date(`${meeting.date}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit' })}</b><span>{new Date(`${meeting.date}T00:00:00`).toLocaleDateString('en-IN', { month: 'short' })}</span></div><div className="meeting-info"><div className="meeting-topline"><span className="meeting-level">{meeting.meetingLevel || 'Catch-up'}</span><span className="meeting-kind">{meeting.type.replace('Meeting ', '').replace(/[()]/g, '')}</span><span className="meeting-time">{scheduled ? 'UPCOMING' : 'COMPLETED'}</span></div><h3>{meeting.summary || 'Meeting'}</h3><p>With {meeting.contactIds.map(id => contacts.find(contact => contact.id === id)?.fullName).filter(Boolean).join(', ') || 'Client contact'}</p><div className="meeting-details"><span>Attendees <b>{meeting.attendees || 'Not recorded'}</b></span><span>Outcome <b>{meeting.outcome || 'Pending'}</b></span>{meeting.nextAction && <span>Next step <b>{meeting.nextAction}</b></span>}</div>{!apiMode && <div className="meeting-card-actions"><Link className="btn-ghost" to={`/activities?edit=${encodeURIComponent(meeting.id)}`}>Edit meeting</Link><button className="btn-ghost" onClick={() => deleteMeeting(meeting)}>Delete meeting</button></div>}</div></article>;
   function exportMeetings() {
     if (apiEnabled) { void apiDownload('/api/exports/activities.csv', 'bd-crm-activities.csv').then(() => notify('Meeting export downloaded.')).catch(error => notify(error instanceof Error ? error.message : 'Export could not be downloaded.', 'error')); return; }
