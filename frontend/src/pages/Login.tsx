@@ -20,7 +20,7 @@ export default function Login() {
   const [mode, setMode] = useState<'login' | 'forgot' | 'reset' | 'change'>(new URLSearchParams(window.location.search).has('token') ? 'reset' : 'login');
   const [params] = useSearchParams();
   const nav = useNavigate();
-  const { setRole, refreshFromApi } = useApp();
+  const { setRole, refreshFromApi, notify } = useApp();
 
   async function submit(event: React.FormEvent) {
     event.preventDefault(); setError(''); setMessage(''); setBusy(true);
@@ -38,7 +38,17 @@ export default function Login() {
       } else if (apiEnabled) {
         const response = await apiRequest<LoginResponse>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
         sessionStorage.setItem(apiTokenKey, response.accessToken); sessionStorage.setItem('bdcrm-api-user-id', response.user.id); sessionStorage.setItem('bdcrm-api-role', uiRole(response.user.role)); sessionStorage.setItem('bdcrm-api-name', response.user.fullName); setRole(uiRole(response.user.role));
-        if (!response.mustChangePassword) await refreshFromApi(uiRole(response.user.role));
+        if (!response.mustChangePassword) {
+          try {
+            await refreshFromApi(uiRole(response.user.role));
+          } catch {
+            // The credentials have already been accepted. Do not leave the
+            // user on the sign-in form or imply their password was rejected.
+            nav('/');
+            notify('You are signed in, but CRM data could not be loaded. Check the connection and refresh the page.', 'error');
+            return;
+          }
+        }
         if (response.mustChangePassword) setMode('change'); else nav('/');
       } else {
         const user = DEMO_USERS.find(item => item.email.toLowerCase() === email.toLowerCase());

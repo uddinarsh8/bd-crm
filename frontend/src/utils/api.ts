@@ -9,14 +9,24 @@ export class ApiError extends Error {
 export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!API_URL) throw new Error('Set VITE_API_URL to connect the CRM API.');
   const token = sessionStorage.getItem(apiTokenKey);
-  const response = await fetch(`${API_URL}${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...init.headers,
-    },
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...init.headers,
+      },
+    });
+  } catch (error) {
+    // Browsers expose CORS, DNS, TLS, and offline failures as the same
+    // unhelpful "Failed to fetch" TypeError. Give users a useful next step.
+    if (error instanceof TypeError) {
+      throw new ApiError('Could not connect to the CRM server. Check your internet connection and try again. If this continues, the website’s API connection needs attention.', 0, {});
+    }
+    throw error;
+  }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     // FastAPI wraps HTTPException details in `detail`; flatten that shape so
