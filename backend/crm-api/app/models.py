@@ -1,7 +1,7 @@
 ﻿from datetime import date, datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, Uuid, func
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Text, UniqueConstraint, Uuid, func
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -42,6 +42,7 @@ class Account(Base):
     aum: Mapped[float | None] = mapped_column(Numeric)
     owner_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     workflows: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    comments: Mapped[str | None] = mapped_column(Text)
     contacts: Mapped[list["Contact"]] = relationship(back_populates="account")
     requirements: Mapped[list["Requirement"]] = relationship(back_populates="account")
 
@@ -70,6 +71,7 @@ class Contact(Base):
     engagement_stage: Mapped[str] = mapped_column(String, default="Mapped")
     expected_annual_value: Mapped[float | None] = mapped_column(Numeric)
     annual_target: Mapped[float | None] = mapped_column(Numeric)
+    notes: Mapped[str | None] = mapped_column(Text)
     account: Mapped[Account] = relationship(back_populates="contacts")
     owner: Mapped[User | None] = relationship(foreign_keys=[owner_id])
     reports_to: Mapped["Contact | None"] = relationship(remote_side="Contact.id")
@@ -81,8 +83,12 @@ class Activity(Base):
     __tablename__ = "activities"
     id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
     contact_id: Mapped[str] = mapped_column(ForeignKey("contacts.id", ondelete="RESTRICT"), index=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="RESTRICT"), index=True)
     related_contact_ids: Mapped[list[str]] = mapped_column(ARRAY(Uuid(as_uuid=False)), default=list)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    duration_minutes: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(24), default="Completed")
+    assigned_to_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     type: Mapped[str] = mapped_column(String(40))
     outcome: Mapped[str | None] = mapped_column(String)
     meeting_level: Mapped[str | None] = mapped_column(String)
@@ -95,6 +101,43 @@ class Activity(Base):
     contact: Mapped[Contact] = relationship(back_populates="activities")
     logged_by: Mapped[User | None] = relationship(foreign_keys=[logged_by_id])
     next_action_owner: Mapped[User | None] = relationship(foreign_keys=[next_action_owner_id])
+    assigned_to: Mapped[User | None] = relationship(foreign_keys=[assigned_to_id])
+    participants: Mapped[list["ActivityParticipant"]] = relationship(back_populates="activity", cascade="all, delete-orphan")
+
+
+class ActivityParticipant(Base):
+    __tablename__ = "activity_participants"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    activity_id: Mapped[str] = mapped_column(ForeignKey("activities.id", ondelete="CASCADE"), index=True)
+    contact_id: Mapped[str | None] = mapped_column(ForeignKey("contacts.id", ondelete="SET NULL"), index=True)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    external_name: Mapped[str | None] = mapped_column(String(160))
+    participant_type: Mapped[str] = mapped_column(String(30), default="Attendee")
+    activity: Mapped[Activity] = relationship(back_populates="participants")
+    contact: Mapped[Contact | None] = relationship()
+    user: Mapped[User | None] = relationship()
+
+
+class AccountComment(Base):
+    __tablename__ = "account_comments"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
+    author_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class PipelineStageHistory(Base):
+    __tablename__ = "pipeline_stage_history"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    contact_id: Mapped[str] = mapped_column(ForeignKey("contacts.id", ondelete="CASCADE"), index=True)
+    from_stage: Mapped[str | None] = mapped_column(String(40))
+    to_stage: Mapped[str] = mapped_column(String(40))
+    changed_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    activity_id: Mapped[str | None] = mapped_column(ForeignKey("activities.id", ondelete="SET NULL"), index=True)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    contact: Mapped[Contact] = relationship()
+    changed_by: Mapped[User | None] = relationship()
 
 
 class FollowUpTask(Base):
@@ -116,7 +159,7 @@ class Requirement(Base):
     requirement_code: Mapped[str] = mapped_column(String, unique=True, index=True)
     contact_id: Mapped[str] = mapped_column(ForeignKey("contacts.id", ondelete="RESTRICT"), index=True)
     account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="RESTRICT"), index=True)
-    source_meeting_id: Mapped[str] = mapped_column(ForeignKey("activities.id", ondelete="RESTRICT"))
+    source_meeting_id: Mapped[str | None] = mapped_column(ForeignKey("activities.id", ondelete="RESTRICT"), nullable=True)
     role_title: Mapped[str] = mapped_column(String(160))
     skills: Mapped[str | None] = mapped_column(Text)
     positions_requested: Mapped[int] = mapped_column(Integer)
@@ -135,11 +178,89 @@ class Requirement(Base):
     realised_revenue: Mapped[float] = mapped_column(Numeric, default=0)
     realised_bottom_line: Mapped[float] = mapped_column(Numeric, default=0)
     status: Mapped[str] = mapped_column(String, default="New")
+    requirement_type: Mapped[str] = mapped_column(String(24), default="Staffing")
+    business_needs: Mapped[str | None] = mapped_column(Text)
+    commercial_expectations: Mapped[str | None] = mapped_column(Text)
+    technical_stack: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    technical_specifications: Mapped[str | None] = mapped_column(Text)
+    technical_deliverables: Mapped[str | None] = mapped_column(Text)
     summary: Mapped[str] = mapped_column(String(250))
     contact: Mapped[Contact] = relationship(back_populates="requirements")
     account: Mapped[Account] = relationship(back_populates="requirements")
     source_meeting: Mapped[Activity] = relationship()
     positions: Mapped[list["Position"]] = relationship(back_populates="requirement", cascade="all, delete-orphan")
+    candidate_links: Mapped[list["RequirementCandidate"]] = relationship(back_populates="requirement", cascade="all, delete-orphan")
+
+
+class Candidate(Base):
+    __tablename__ = "candidates"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    full_name: Mapped[str] = mapped_column(String(160), index=True)
+    email: Mapped[str | None] = mapped_column(String(254), index=True)
+    phone: Mapped[str | None] = mapped_column(String(40))
+    designation: Mapped[str | None] = mapped_column(String(160))
+    skills: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    experience_years: Mapped[float | None] = mapped_column(Numeric)
+    location: Mapped[str | None] = mapped_column(String(100))
+    source: Mapped[str | None] = mapped_column(String(100))
+    notes: Mapped[str | None] = mapped_column(Text)
+    resume_file_name: Mapped[str | None] = mapped_column(String(255))
+    resume_content_type: Mapped[str | None] = mapped_column(String(100))
+    resume_data: Mapped[bytes | None] = mapped_column(LargeBinary)
+    created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+
+class RequirementCandidate(Base):
+    __tablename__ = "requirement_candidates"
+    __table_args__ = (UniqueConstraint("requirement_id", "candidate_id", "cycle_number", name="uq_req_candidate_cycle"),)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    requirement_id: Mapped[str] = mapped_column(ForeignKey("requirements.id", ondelete="CASCADE"), index=True)
+    candidate_id: Mapped[str] = mapped_column(ForeignKey("candidates.id", ondelete="RESTRICT"), index=True)
+    cycle_number: Mapped[int] = mapped_column(Integer, default=1)
+    stage: Mapped[str] = mapped_column(String(40), default="Added", index=True)
+    status: Mapped[str] = mapped_column(String(30), default="In Process", index=True)
+    selection_locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    requirement: Mapped[Requirement] = relationship(back_populates="candidate_links")
+    candidate: Mapped[Candidate] = relationship()
+    stage_history: Mapped[list["CandidateStageHistory"]] = relationship(back_populates="application", cascade="all, delete-orphan", order_by="CandidateStageHistory.changed_at")
+
+
+class CandidateStageHistory(Base):
+    __tablename__ = "candidate_stage_history"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    application_id: Mapped[str] = mapped_column(ForeignKey("requirement_candidates.id", ondelete="CASCADE"), index=True)
+    stage: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(30))
+    feedback: Mapped[str | None] = mapped_column(Text)
+    interview_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    interviewer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    changed_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    application: Mapped[RequirementCandidate] = relationship(back_populates="stage_history")
+
+
+class CandidateActivity(Base):
+    __tablename__ = "candidate_activities"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    candidate_id: Mapped[str] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), index=True)
+    application_id: Mapped[str | None] = mapped_column(ForeignKey("requirement_candidates.id", ondelete="SET NULL"), index=True)
+    type: Mapped[str] = mapped_column(String(40))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+    duration_minutes: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(24), default="Completed")
+    summary: Mapped[str] = mapped_column(String(500))
+    next_action: Mapped[str | None] = mapped_column(Text)
+    next_action_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    assigned_to_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    logged_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    candidate: Mapped[Candidate] = relationship()
+    application: Mapped[RequirementCandidate | None] = relationship()
+    assigned_to: Mapped[User | None] = relationship(foreign_keys=[assigned_to_id])
+    logged_by: Mapped[User | None] = relationship(foreign_keys=[logged_by_id])
 
 
 class Position(Base):

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { PageTitle, statusColor, VendorBadge } from '../components/ui';
 import { useApp } from '../store/AppContext';
+import { accountMatchesFlow, techSolutionAccountNames, type BusinessFlow } from '../utils/businessFlow';
 import { LOCATIONS, RELATIONSHIP_STATUSES } from '../types';
 import type { Contact, RelationshipStatus } from '../types';
 import { downloadCsv } from '../utils/csv';
@@ -11,8 +12,8 @@ import { ApiError, apiDownload, apiEnabled, apiRequest } from '../utils/api';
 const builtInViews = ['All', 'My Contacts', 'Hot Contacts', 'No Activity in 30 Days', 'By Practice'];
 interface SavedView { id?: string; name: string; baseView: string; query: string; sort: string; ratingFilter?: string }
 
-export default function Contacts() {
-  const { contacts, setContacts, canEdit, canAdmin, userName, role, addAudit, accounts, users, refreshFromApi, lookups, notify } = useApp();
+export default function Contacts({ flow }: { flow?: BusinessFlow } = {}) {
+  const { contacts, setContacts, canEdit, canAdmin, userName, role, addAudit, accounts, requirements, users, refreshFromApi, lookups, notify } = useApp();
   const locations = lookups.Location?.length ? lookups.Location : LOCATIONS;
   const ratings = lookups.RelationshipRating?.length ? lookups.RelationshipRating as RelationshipStatus[] : RELATIONSHIP_STATUSES;
   const [searchParams] = useSearchParams();
@@ -26,7 +27,8 @@ export default function Contacts() {
   const [viewName, setViewName] = useState('');
   const [savedViews, setSavedViews] = useState<SavedView[]>(() => { if (apiEnabled) return []; try { const stored = JSON.parse(localStorage.getItem('bdcrm-saved-views') || '[]') as Array<string | SavedView>; return stored.filter((item): item is SavedView => typeof item !== 'string'); } catch { return []; } });
   const [draft, setDraft] = useState({ fullName: '', designation: '', account: accounts[0]?.name || 'NTT DATA', vertical: '', reportsTo: '', orgLevel: '', location: 'Bangalore', email: '', phone: '', linkedinUrl: '', source: '', relationshipStatus: 'Cold' as RelationshipStatus, bdOwner: userName, routeViaVendor: false });
-  const allowed = role === 'User' ? contacts.filter(contact => contact.bdOwner === userName) : contacts;
+  const solutionAccounts = techSolutionAccountNames(accounts, requirements);
+  const allowed = contacts.filter(contact => (role !== 'User' || contact.bdOwner === userName) && (!flow || accountMatchesFlow(contact.account, flow, solutionAccounts, requirements)));
   useEffect(() => { if (apiEnabled) void apiRequest<SavedView[]>('/api/contact-views').then(setSavedViews).catch(error => setMessage(error instanceof Error ? error.message : 'Saved views could not be loaded.')); }, []);
   const today = new Date();
   const cutoff = new Date(today); cutoff.setDate(cutoff.getDate() - 30);

@@ -11,17 +11,18 @@ from zoneinfo import ZoneInfo
 from email.message import EmailMessage
 import csv
 import io
+import httpx
 from typing import Any
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
-from sqlalchemy import or_, select, text
+from sqlalchemy import cast, func, or_, select, text
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import Base, engine, get_db
-from app.models import (Account, Activity, AuditEvent, Contact, DropdownValue, FollowUpTask,
+from app.models import (Account, Activity, ActivityParticipant, AccountComment, PipelineStageHistory, Candidate, RequirementCandidate, CandidateStageHistory, CandidateActivity, AuditEvent, Contact, DropdownValue, FollowUpTask,
                         NotificationSetting, Position, RecentContact, Requirement, SavedContactView, User,
                         Deal, DealComponent, ComplianceDealDetail, ProcessAssessment, ROIMetric, ROIActual,
                         TrainingProgram, TalentRequest, OutreachSequence, SequenceEnrollment, MessageTemplate,
@@ -143,7 +144,7 @@ def check_lookup(db: Session, category: str, value: str | None) -> bool:
 
 
 def contact_view(db: Session, c: Contact, can_view_margins: bool = True) -> dict[str, Any]:
-    result = {"id": c.id, "stakeholderId": c.stakeholder_id, "account": c.account.name, "accountId": c.account_id, "fullName": c.full_name, "designation": c.designation, "practice": c.practice, "location": c.location, "email": c.email, "phone": c.phone, "linkedinUrl": c.linkedin_url, "source": c.source, "relationshipRating": c.relationship_rating, "ownerId": c.owner_id, "owner": c.owner.full_name if c.owner else None, "reportsToId": c.reports_to_id, "reportsTo": c.reports_to.full_name if c.reports_to else None, "routeViaVendorManagement": c.route_via_vendor_management, "lastActivityAt": jsonable(c.last_activity_at), "lastDiscussion": c.last_discussion, "nextAction": c.next_action, "nextFollowUpAt": jsonable(c.next_follow_up_at), "engagementStage": c.engagement_stage, "expectedAnnualValue": c.expected_annual_value}
+    result = {"id": c.id, "stakeholderId": c.stakeholder_id, "account": c.account.name, "accountId": c.account_id, "fullName": c.full_name, "designation": c.designation, "practice": c.practice, "location": c.location, "email": c.email, "phone": c.phone, "linkedinUrl": c.linkedin_url, "source": c.source, "notes": c.notes, "relationshipRating": c.relationship_rating, "ownerId": c.owner_id, "owner": c.owner.full_name if c.owner else None, "reportsToId": c.reports_to_id, "reportsTo": c.reports_to.full_name if c.reports_to else None, "routeViaVendorManagement": c.route_via_vendor_management, "lastActivityAt": jsonable(c.last_activity_at), "lastDiscussion": c.last_discussion, "nextAction": c.next_action, "nextFollowUpAt": jsonable(c.next_follow_up_at), "engagementStage": c.engagement_stage, "expectedAnnualValue": c.expected_annual_value}
     if can_view_margins: result["annualTarget"] = c.annual_target
     return result
 
@@ -151,11 +152,11 @@ def contact_view(db: Session, c: Contact, can_view_margins: bool = True) -> dict
 def activity_view(a: Activity, allowed_ids: set[str] | None = None) -> dict[str, Any]:
     ids = list(dict.fromkeys([a.contact_id, *(a.related_contact_ids or [])]))
     if allowed_ids is not None: ids = [i for i in ids if i in allowed_ids]
-    return {"id": a.id, "contactId": a.contact_id, "contactIds": ids, "contact": a.contact.full_name, "occurredAt": jsonable(a.occurred_at), "type": a.type, "outcome": a.outcome, "meetingLevel": a.meeting_level, "attendees": a.attendees, "summary": a.summary, "nextAction": a.next_action, "nextActionDueAt": jsonable(a.next_action_due_at), "loggedBy": a.logged_by.full_name if a.logged_by else None}
+    return {"id": a.id, "contactId": a.contact_id, "contactIds": ids, "contact": a.contact.full_name, "accountId": a.account_id, "account": a.contact.account.name, "occurredAt": jsonable(a.occurred_at), "type": a.type, "outcome": a.outcome, "meetingLevel": a.meeting_level, "attendees": a.attendees, "participants": [{"contactId": p.contact_id, "contact": p.contact.full_name if p.contact else None, "userId": p.user_id, "user": p.user.full_name if p.user else None, "name": p.external_name, "participantType": p.participant_type} for p in a.participants], "durationMinutes": a.duration_minutes, "status": a.status, "assignedToId": a.assigned_to_id, "assignedTo": a.assigned_to.full_name if a.assigned_to else None, "summary": a.summary, "nextAction": a.next_action, "nextActionDueAt": jsonable(a.next_action_due_at), "loggedBy": a.logged_by.full_name if a.logged_by else None}
 
 
 def requirement_view(r: Requirement, can_view_margins: bool = True) -> dict[str, Any]:
-    result = {"id": r.id, "requirementCode": r.requirement_code, "contactId": r.contact_id, "contact": r.contact.full_name, "accountId": r.account_id, "account": r.account.name, "sourceMeetingId": r.source_meeting_id, "roleTitle": r.role_title, "skills": r.skills, "positionsRequested": r.positions_requested, "experienceRange": r.experience_range, "workLocation": r.work_location, "bdOwner": r.bd_owner, "dateReceived": jsonable(r.date_received), "engagementType": r.engagement_type, "monthlyBillRate": r.monthly_bill_rate, "contractMonths": r.contract_months, "feePerHire": r.fee_per_hire, "projectValue": r.project_value, "potentialRevenue": r.potential_revenue, "realisedRevenue": r.realised_revenue, "status": r.status, "summary": r.summary, "positions": [{"id": p.id, "positionNumber": p.position_number, "status": p.status, "candidateName": p.candidate_name, "joiningDate": jsonable(p.joining_date), "actualBillRateOrFee": p.actual_bill_rate_or_fee} for p in r.positions]}
+    result = {"id": r.id, "requirementCode": r.requirement_code, "contactId": r.contact_id, "contact": r.contact.full_name, "accountId": r.account_id, "account": r.account.name, "sourceMeetingId": r.source_meeting_id, "requirementType": r.requirement_type, "businessNeeds": r.business_needs, "commercialExpectations": r.commercial_expectations, "technicalStack": r.technical_stack or [], "technicalSpecifications": r.technical_specifications, "technicalDeliverables": r.technical_deliverables, "roleTitle": r.role_title, "skills": r.skills, "positionsRequested": r.positions_requested, "experienceRange": r.experience_range, "workLocation": r.work_location, "bdOwner": r.bd_owner, "dateReceived": jsonable(r.date_received), "engagementType": r.engagement_type, "monthlyBillRate": r.monthly_bill_rate, "contractMonths": r.contract_months, "feePerHire": r.fee_per_hire, "projectValue": r.project_value, "potentialRevenue": r.potential_revenue, "realisedRevenue": r.realised_revenue, "status": r.status, "summary": r.summary, "positions": [{"id": p.id, "positionNumber": p.position_number, "status": p.status, "candidateName": p.candidate_name, "joiningDate": jsonable(p.joining_date), "actualBillRateOrFee": p.actual_bill_rate_or_fee} for p in r.positions]}
     if can_view_margins:
         result.update({"expectedMarginPercent": r.expected_margin_percent, "potentialBottomLine": r.potential_bottom_line, "realisedBottomLine": r.realised_bottom_line})
         for position, item in zip(r.positions, result["positions"]): item["actualMarginPercent"] = position.actual_margin_percent
@@ -274,7 +275,7 @@ def accounts(user: User = Depends(caller), db: Session = Depends(get_db)):
     for a in items:
         cs = [c for c in a.contacts if user.role != "User" or c.owner_id == user.id]
         rs = [r for r in a.requirements if user.role != "User" or r.contact.owner_id == user.id]
-        result.append({"id": a.id, "name": a.name, "status": a.status, "description": a.description, "segment": a.segment, "subSegment": a.sub_segment, "city": a.city, "companySize": a.company_size, "aum": float(a.aum) if a.aum is not None else None, "ownerId": a.owner_id, "workflows": a.workflows or [], "contacts": len(cs), "requirements": len(rs), "openRequirements": sum(r.status not in ("Closed Won", "Closed Lost") for r in rs), "potentialRevenue": sum(float(r.potential_revenue or 0) for r in rs), "realisedRevenue": sum(float(r.realised_revenue or 0) for r in rs)})
+        result.append({"id": a.id, "name": a.name, "status": a.status, "description": a.description, "comments": a.comments, "segment": a.segment, "subSegment": a.sub_segment, "city": a.city, "companySize": a.company_size, "aum": float(a.aum) if a.aum is not None else None, "ownerId": a.owner_id, "workflows": a.workflows or [], "contacts": len(cs), "requirements": len(rs), "openRequirements": sum(r.status not in ("Closed Won", "Closed Lost") for r in rs), "potentialRevenue": sum(float(r.potential_revenue or 0) for r in rs), "realisedRevenue": sum(float(r.realised_revenue or 0) for r in rs)})
     return result
 
 
@@ -286,9 +287,27 @@ def create_account(data: dict[str, Any], user: User = Depends(require_roles("Adm
     if db.scalar(select(Account.id).where(func_lower(Account.name) == name.lower())): raise HTTPException(409, "This account already exists.")
     workflows = data.get("workflows", [])
     if not isinstance(workflows, list) or any(x not in ("Compliance Platform", "AI Transformation", "AI Foundry", "Recruitment") for x in workflows): raise HTTPException(400, "Choose supported business workflows.")
+    stakeholders = data.get("stakeholders", [])
+    if not isinstance(stakeholders, list) or len(stakeholders) > 50: raise HTTPException(400, "Stakeholders must be a list of up to 50 contacts.")
     owner_id = user.id if user.role == "User" else data.get("ownerId")
-    item = Account(name=name, description=data.get("description"), status=data.get("status", "Active"), segment=data.get("segment"), sub_segment=data.get("subSegment"), city=data.get("city"), company_size=data.get("companySize"), aum=data.get("aum"), owner_id=owner_id, workflows=workflows); db.add(item); db.flush(); audit(db, user, "Account created", "Account", item.id, item.name, new={"name": item.name, "status": item.status, "segment": item.segment, "workflows": workflows}); db.commit()
-    return {"id": item.id, "name": item.name, "status": item.status, "description": item.description, "segment": item.segment, "subSegment": item.sub_segment, "city": item.city, "companySize": item.company_size, "aum": float(item.aum) if item.aum is not None else None, "ownerId": item.owner_id, "workflows": item.workflows}
+    if owner_id and (not db.get(User, owner_id) or not db.get(User, owner_id).is_active): raise HTTPException(400, "Choose an active account owner.")
+    item = Account(name=name, description=data.get("description"), status=data.get("status", "Active"), segment=data.get("segment"), sub_segment=data.get("subSegment"), city=data.get("city"), company_size=data.get("companySize"), aum=data.get("aum"), owner_id=owner_id, workflows=workflows, comments=data.get("comments"))
+    db.add(item); db.flush()
+    created = []
+    for index, row in enumerate(stakeholders):
+        if not isinstance(row, dict): raise HTTPException(400, "Each stakeholder must include contact details.")
+        full_name = str(row.get("fullName", row.get("name", ""))).strip()
+        if not full_name or len(full_name) > 160: raise HTTPException(400, f"Stakeholder {index + 1} needs a name (up to 160 characters).")
+        location = str(row.get("location") or item.city or "Other")
+        if not check_lookup(db, "Location", location): location = "Other"
+        contact_owner_id = user.id if user.role == "User" else owner_id or user.id
+        contact = Contact(stakeholder_id=f"SH-{uuid4().hex[:12].upper()}", account_id=item.id, full_name=full_name, designation=row.get("designation"), location=location, email=str(row.get("email") or "").strip().lower() or None, phone=row.get("phone"), notes=row.get("notes", row.get("comments")), relationship_rating="Cold", owner_id=contact_owner_id)
+        db.add(contact); created.append(contact)
+    db.flush()
+    audit(db, user, "Account created", "Account", item.id, item.name, new={"name": item.name, "status": item.status, "segment": item.segment, "workflows": workflows, "stakeholdersCreated": len(created)})
+    for contact in created: audit(db, user, "Stakeholder created with account", "Contact", contact.id, contact.stakeholder_id, new={"fullName": contact.full_name, "accountId": item.id})
+    db.commit()
+    return {"id": item.id, "name": item.name, "status": item.status, "description": item.description, "comments": item.comments, "segment": item.segment, "subSegment": item.sub_segment, "city": item.city, "companySize": item.company_size, "aum": float(item.aum) if item.aum is not None else None, "ownerId": item.owner_id, "workflows": item.workflows, "stakeholders": [{"id": c.id, "fullName": c.full_name, "designation": c.designation, "email": c.email, "phone": c.phone} for c in created]}
 
 
 def func_lower(column):
@@ -300,15 +319,37 @@ def func_lower(column):
 def update_account(account_id: str, data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead")), db: Session = Depends(get_db)):
     item = db.get(Account, account_id)
     if not item: raise HTTPException(404, "Account not found.")
-    before = {"name": item.name, "status": item.status, "description": item.description}; name = str(data.get("name", item.name)).strip(); status = data.get("status", item.status)
+    before = {"name": item.name, "status": item.status, "description": item.description, "comments": item.comments, "ownerId": item.owner_id}
+    name = str(data.get("name", item.name)).strip(); status = data.get("status", item.status)
     if not name or len(name) > 160 or status not in ("Active", "Inactive"): raise HTTPException(400, "Enter a valid account name and status.")
     duplicate = db.scalar(select(Account.id).where(func_lower(Account.name) == name.lower(), Account.id != item.id))
     if duplicate: raise HTTPException(409, "This account already exists.")
     workflows = data.get("workflows", item.workflows or [])
     if not isinstance(workflows, list) or any(x not in ("Compliance Platform", "AI Transformation", "AI Foundry", "Recruitment") for x in workflows): raise HTTPException(400, "Choose supported business workflows.")
-    item.name = name; item.status = status; item.description = data.get("description"); item.segment=data.get("segment", item.segment); item.sub_segment=data.get("subSegment", item.sub_segment); item.city=data.get("city", item.city); item.company_size=data.get("companySize", item.company_size); item.aum=data.get("aum", item.aum); item.workflows=workflows
-    audit(db, user, "Account updated", "Account", item.id, item.name, before, {"name": item.name, "status": item.status, "description": item.description, "segment": item.segment, "subSegment": item.sub_segment, "city": item.city, "companySize": item.company_size, "aum": float(item.aum) if item.aum is not None else None, "workflows": workflows}); db.commit()
-    return {"id": item.id, "name": item.name, "status": item.status, "description": item.description, "segment": item.segment, "subSegment": item.sub_segment, "city": item.city, "companySize": item.company_size, "aum": float(item.aum) if item.aum is not None else None, "workflows": item.workflows}
+    owner_id = data.get("ownerId", item.owner_id)
+    owner = db.get(User, owner_id) if owner_id else None
+    if owner_id and (not owner or not owner.is_active): raise HTTPException(400, "Choose an active account owner.")
+    item.name = name; item.status = status; item.description = data.get("description", item.description); item.comments = data.get("comments", item.comments); item.segment=data.get("segment", item.segment); item.sub_segment=data.get("subSegment", item.sub_segment); item.city=data.get("city", item.city); item.company_size=data.get("companySize", item.company_size); item.aum=data.get("aum", item.aum); item.workflows=workflows; item.owner_id=owner_id
+    after = {"name": item.name, "status": item.status, "description": item.description, "comments": item.comments, "ownerId": item.owner_id, "segment": item.segment, "subSegment": item.sub_segment, "city": item.city, "companySize": item.company_size, "aum": float(item.aum) if item.aum is not None else None, "workflows": workflows}
+    audit(db, user, "Account updated", "Account", item.id, item.name, before, after); db.commit()
+    return {"id": item.id, **after}
+
+
+@app.get("/api/accounts/{account_id}/comments")
+def account_comments(account_id: str, user: User = Depends(caller), db: Session = Depends(get_db)):
+    account = db.get(Account, account_id)
+    if not account: raise HTTPException(404, "Account not found.")
+    rows = db.scalars(select(AccountComment).where(AccountComment.account_id == account_id).order_by(AccountComment.created_at.desc())).all()
+    return [{"id": row.id, "body": row.body, "author": db.get(User, row.author_id).full_name if row.author_id and db.get(User, row.author_id) else "CRM user", "createdAt": jsonable(row.created_at)} for row in rows]
+
+
+@app.post("/api/accounts/{account_id}/comments", status_code=201)
+def add_account_comment(account_id: str, data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead", "User")), db: Session = Depends(get_db)):
+    account = db.get(Account, account_id); body = str(data.get("body", "")).strip()
+    if not account: raise HTTPException(404, "Account not found.")
+    if not body or len(body) > 4000: raise HTTPException(400, "Enter an account comment of up to 4,000 characters.")
+    row = AccountComment(account_id=account.id, author_id=user.id, body=body); db.add(row); db.flush(); audit(db, user, "Account comment added", "Account", account.id, account.name, new={"commentId": row.id, "body": body}); db.commit()
+    return {"id": row.id, "body": row.body, "author": user.full_name, "createdAt": jsonable(row.created_at)}
 
 
 @app.get("/api/contacts")
@@ -328,7 +369,7 @@ def check_contact_write(db: Session, data: dict[str, Any], user: User, item: Con
     account = db.get(Account, account_id) if account_id else None
     if not name or not location or not rating or not account: raise HTTPException(400, "Name, account, location, and relationship rating are required.")
     if not check_lookup(db, "Location", location) or not check_lookup(db, "RelationshipRating", rating): raise HTTPException(400, "Choose an approved location and relationship rating.")
-    owner_id = user.id if user.role == "User" else data.get("ownerId") or user.id
+    owner_id = user.id if user.role == "User" else data.get("ownerId") or (item.owner_id if item else None) or user.id
     owner = db.get(User, owner_id)
     if not owner or not owner.is_active: raise HTTPException(400, "Choose an active contact owner.")
     manager_id = data.get("reportsToId")
@@ -349,7 +390,7 @@ def check_contact_write(db: Session, data: dict[str, Any], user: User, item: Con
 @app.post("/api/contacts", status_code=201)
 def create_contact(data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead", "User")), db: Session = Depends(get_db)):
     account, owner, manager_id, email, duplicate = check_contact_write(db, data, user)
-    c = Contact(stakeholder_id=str(data.get("stakeholderId") or f"SH-{uuid4().hex[:16].upper()}"), account_id=account.id, full_name=str(data["fullName"]).strip(), designation=data.get("designation"), practice=data.get("practice"), location=data["location"], email=email, phone=data.get("phone"), linkedin_url=data.get("linkedinUrl"), source=data.get("source"), relationship_rating=data["relationshipRating"], owner_id=owner.id, reports_to_id=manager_id, route_via_vendor_management=bool(data.get("routeViaVendorManagement")), expected_annual_value=data.get("expectedAnnualValue"), annual_target=data.get("annualTarget"))
+    c = Contact(stakeholder_id=str(data.get("stakeholderId") or f"SH-{uuid4().hex[:16].upper()}"), account_id=account.id, full_name=str(data["fullName"]).strip(), designation=data.get("designation"), practice=data.get("practice"), location=data["location"], email=email, phone=data.get("phone"), linkedin_url=data.get("linkedinUrl"), source=data.get("source"), notes=data.get("notes"), relationship_rating=data["relationshipRating"], owner_id=owner.id, reports_to_id=manager_id, route_via_vendor_management=bool(data.get("routeViaVendorManagement")), expected_annual_value=data.get("expectedAnnualValue"), annual_target=data.get("annualTarget"))
     db.add(c); db.flush(); audit(db, user, "Contact created", "Contact", c.id, c.stakeholder_id, new={"fullName": c.full_name, "accountId": c.account_id, "ownerId": c.owner_id, "possibleDuplicateOverride": duplicate}); db.commit()
     return contact_view(db, c, user.role != "User")
 
@@ -359,11 +400,25 @@ def update_contact(contact_id: str, data: dict[str, Any], user: User = Depends(r
     c = db.scalar(select(Contact).options(joinedload(Contact.account), joinedload(Contact.owner), joinedload(Contact.reports_to)).where(Contact.id == contact_id))
     if not c: raise HTTPException(404, "Contact not found.")
     account, owner, manager_id, email, duplicate = check_contact_write(db, data, user, c)
-    before = {"accountId": c.account_id, "fullName": c.full_name, "designation": c.designation, "practice": c.practice, "location": c.location, "email": c.email, "phone": c.phone, "relationshipRating": c.relationship_rating, "ownerId": c.owner_id, "reportsToId": c.reports_to_id, "routeViaVendorManagement": c.route_via_vendor_management, "expectedAnnualValue": c.expected_annual_value, "annualTarget": c.annual_target}
-    c.account_id = account.id; c.full_name = str(data["fullName"]).strip(); c.designation = data.get("designation"); c.practice = data.get("practice"); c.location = data["location"]; c.email = email; c.phone = data.get("phone"); c.linkedin_url=data.get("linkedinUrl"); c.source=data.get("source"); c.relationship_rating = data["relationshipRating"]; c.owner_id = owner.id; c.reports_to_id = manager_id; c.route_via_vendor_management = bool(data.get("routeViaVendorManagement")); c.expected_annual_value = data.get("expectedAnnualValue"); c.annual_target = c.annual_target if user.role == "User" else data.get("annualTarget")
-    after = {"accountId": c.account_id, "fullName": c.full_name, "designation": c.designation, "practice": c.practice, "location": c.location, "email": c.email, "phone": c.phone, "relationshipRating": c.relationship_rating, "ownerId": c.owner_id, "reportsToId": c.reports_to_id, "routeViaVendorManagement": c.route_via_vendor_management, "expectedAnnualValue": c.expected_annual_value, "annualTarget": c.annual_target, "possibleDuplicateOverride": duplicate}
+    before = {"accountId": c.account_id, "fullName": c.full_name, "designation": c.designation, "practice": c.practice, "location": c.location, "email": c.email, "phone": c.phone, "relationshipRating": c.relationship_rating, "ownerId": c.owner_id, "reportsToId": c.reports_to_id, "routeViaVendorManagement": c.route_via_vendor_management, "notes": c.notes, "expectedAnnualValue": c.expected_annual_value, "annualTarget": c.annual_target}
+    c.account_id = account.id; c.full_name = str(data["fullName"]).strip(); c.designation = data.get("designation"); c.practice = data.get("practice"); c.location = data["location"]; c.email = email; c.phone = data.get("phone"); c.linkedin_url=data.get("linkedinUrl"); c.source=data.get("source"); c.notes=data.get("notes"); c.relationship_rating = data["relationshipRating"]; c.owner_id = owner.id; c.reports_to_id = manager_id; c.route_via_vendor_management = bool(data.get("routeViaVendorManagement")); c.expected_annual_value = data.get("expectedAnnualValue"); c.annual_target = c.annual_target if user.role == "User" else data.get("annualTarget")
+    after = {"accountId": c.account_id, "fullName": c.full_name, "designation": c.designation, "practice": c.practice, "location": c.location, "email": c.email, "phone": c.phone, "relationshipRating": c.relationship_rating, "ownerId": c.owner_id, "reportsToId": c.reports_to_id, "routeViaVendorManagement": c.route_via_vendor_management, "notes": c.notes, "expectedAnnualValue": c.expected_annual_value, "annualTarget": c.annual_target, "possibleDuplicateOverride": duplicate}
     audit(db, user, "Contact updated", "Contact", c.id, c.stakeholder_id, before, after); db.commit(); db.refresh(c)
     return contact_view(db, c, user.role != "User")
+
+
+@app.delete("/api/contacts/{contact_id}", status_code=204)
+def delete_contact(contact_id: str, user: User = Depends(require_roles("Administrator", "BDLead")), db: Session = Depends(get_db)):
+    c = db.get(Contact, contact_id)
+    if not c: raise HTTPException(404, "Stakeholder not found.")
+    has_activity = db.scalar(select(Activity.id).where(or_(Activity.contact_id == c.id, Activity.related_contact_ids.contains([c.id]))).limit(1))
+    has_task = db.scalar(select(FollowUpTask.id).where(FollowUpTask.contact_id == c.id).limit(1))
+    has_requirement = db.scalar(select(Requirement.id).where(Requirement.contact_id == c.id).limit(1))
+    has_manager = db.scalar(select(Contact.id).where(Contact.reports_to_id == c.id).limit(1))
+    if has_activity or has_task or has_requirement or has_manager:
+        raise HTTPException(409, "This stakeholder has linked CRM history. Reassign the linked records before deleting the contact.")
+    audit(db, user, "Stakeholder deleted", "Contact", c.id, c.stakeholder_id, old={"fullName": c.full_name, "accountId": c.account_id})
+    db.delete(c); db.commit(); return Response(status_code=204)
 
 
 @app.get("/api/contacts/owners")
@@ -388,27 +443,42 @@ def recent_contacts(user: User = Depends(caller), db: Session = Depends(get_db))
 
 
 @app.get("/api/activities")
-def activities(contactId: str | None = None, user: User = Depends(caller), db: Session = Depends(get_db)):
-    query = select(Activity).options(joinedload(Activity.contact), joinedload(Activity.logged_by)).order_by(Activity.occurred_at.desc())
+def activities(contactId: str | None = None, accountId: str | None = None, activityType: str | None = None, startAt: str | None = None, endAt: str | None = None, user: User = Depends(caller), db: Session = Depends(get_db)):
+    query = select(Activity).options(joinedload(Activity.contact).joinedload(Contact.account), joinedload(Activity.logged_by), joinedload(Activity.assigned_to), joinedload(Activity.participants).joinedload(ActivityParticipant.contact), joinedload(Activity.participants).joinedload(ActivityParticipant.user)).order_by(Activity.occurred_at.desc())
     allowed = None
     if user.role == "User":
         allowed = set(db.scalars(select(Contact.id).where(Contact.owner_id == user.id)).all())
         query = query.where(or_(Activity.contact_id.in_(allowed or ["00000000-0000-0000-0000-000000000000"]), Activity.related_contact_ids.overlap(list(allowed))))
     if contactId: query = query.where(or_(Activity.contact_id == contactId, Activity.related_contact_ids.contains([contactId])))
+    if accountId: query = query.where(Activity.account_id == accountId)
+    if activityType: query = query.where(Activity.type == activityType)
+    if startAt: query = query.where(Activity.occurred_at >= parse_datetime(startAt))
+    if endAt: query = query.where(Activity.occurred_at <= parse_datetime(endAt))
     return [activity_view(a, allowed) for a in db.scalars(query).unique().all()]
 
 
 @app.post("/api/activities", status_code=201)
 def create_activity(data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead", "User")), db: Session = Depends(get_db)):
-    contact_id = data.get("contactId"); selected = list(dict.fromkeys([contact_id, *(data.get("contactIds") or [])])); cs = db.scalars(select(Contact).where(Contact.id.in_(selected))).all()
+    contact_id = data.get("contactId"); selected = list(dict.fromkeys([contact_id, *(data.get("contactIds") or [])]))
+    if not contact_id or not selected or any(not isinstance(value, str) for value in selected): raise HTTPException(400, "Choose a primary stakeholder for this activity.")
+    cs = db.scalars(select(Contact).where(Contact.id.in_(selected))).all()
     if len(cs) != len(selected): raise HTTPException(404, "One or more selected contacts were not found.")
     if user.role == "User" and any(c.owner_id != user.id for c in cs): raise HTTPException(403, "You can only log activities for contacts you own.")
+    if len({c.account_id for c in cs}) != 1: raise HTTPException(400, "All participants in one activity must belong to the same account.")
     typ = str(data.get("type", "")); outcome = data.get("outcome"); level = data.get("meetingLevel")
     if not typ or not outcome or not check_lookup(db, "ActivityType", typ) or not check_lookup(db, "ActivityOutcome", outcome): raise HTTPException(400, "Choose an approved interaction type and outcome.")
     summary = str(data.get("summary") or "").strip()
     if not summary or len(summary) > 250: raise HTTPException(400, "Add a discussion summary of at most 250 characters.")
     if typ == "Meeting (formal)" and (not level or not data.get("attendees")): raise HTTPException(400, "Formal meetings need a level and attendees.")
     if level and level not in ("L1", "L2", "L3"): raise HTTPException(400, "Meeting level must be L1, L2, or L3.")
+    duration = data.get("durationMinutes")
+    if duration is not None and (int(duration) < 0 or int(duration) > 1440): raise HTTPException(400, "Duration must be between 0 and 1,440 minutes.")
+    status = str(data.get("status") or ("Scheduled" if parse_datetime(data.get("occurredAt")) and parse_datetime(data.get("occurredAt")) > datetime.now(timezone.utc) else "Completed"))
+    if status not in ("Scheduled", "Completed", "Cancelled"): raise HTTPException(400, "Activity status must be Scheduled, Completed, or Cancelled.")
+    assigned_id = data.get("assignedToId") or user.id
+    assigned_user = db.get(User, assigned_id)
+    if not assigned_user or not assigned_user.is_active: raise HTTPException(400, "Choose an active employee for this activity.")
+    if user.role == "User" and assigned_id != user.id: raise HTTPException(403, "Users can only assign activities to themselves.")
     next_action = data.get("nextAction"); due = parse_datetime(data.get("nextActionDueAt"))
     if (not next_action or not str(next_action).strip() or not due) and any(c.relationship_rating != "Parked" for c in cs): raise HTTPException(400, "Add a next action and due date, unless all selected contacts are Parked.")
     owner_id = data.get("nextActionOwnerId") or user.id
@@ -418,10 +488,23 @@ def create_activity(data: dict[str, Any], user: User = Depends(require_roles("Ad
         if not task_owner or not task_owner.is_active: raise HTTPException(400, "Choose an active follow-up owner.")
     now = parse_datetime(data.get("occurredAt")) or datetime.now(timezone.utc)
     primary = next(c for c in cs if c.id == contact_id)
-    a = Activity(contact_id=primary.id, related_contact_ids=[c.id for c in cs if c.id != primary.id], occurred_at=now, type=typ, outcome=outcome, meeting_level=level, attendees=data.get("attendees"), summary=summary, next_action=next_action, next_action_due_at=due, next_action_owner_id=owner_id, logged_by_id=user.id)
+    a = Activity(contact_id=primary.id, related_contact_ids=[c.id for c in cs if c.id != primary.id], account_id=primary.account_id, occurred_at=now, duration_minutes=int(duration) if duration is not None else None, status=status, assigned_to_id=assigned_id, type=typ, outcome=outcome, meeting_level=level, attendees=data.get("attendees"), summary=summary, next_action=next_action, next_action_due_at=due, next_action_owner_id=owner_id, logged_by_id=user.id)
+    db.add(a); db.flush()
+    participants = data.get("participants", [])
+    if not isinstance(participants, list) or len(participants) > 100: raise HTTPException(400, "Participants must be a list of up to 100 attendees.")
+    for participant in participants:
+        if not isinstance(participant, dict): raise HTTPException(400, "Each participant must be a structured attendee record.")
+        participant_contact = db.get(Contact, participant.get("contactId")) if participant.get("contactId") else None
+        participant_user = db.get(User, participant.get("userId")) if participant.get("userId") else None
+        external_name = str(participant.get("name") or "").strip() or None
+        if participant.get("contactId") and (not participant_contact or participant_contact.account_id != primary.account_id): raise HTTPException(400, "Meeting stakeholder participants must belong to the same account.")
+        if participant.get("userId") and (not participant_user or not participant_user.is_active): raise HTTPException(400, "Choose an active CRM participant.")
+        if not participant_contact and not participant_user and not external_name: raise HTTPException(400, "Each participant needs a CRM contact, employee, or name.")
+        db.add(ActivityParticipant(activity_id=a.id, contact_id=participant_contact.id if participant_contact else None, user_id=participant_user.id if participant_user else None, external_name=external_name, participant_type=str(participant.get("participantType") or "Attendee")[:30]))
     old = {c.id: {"lastActivityAt": jsonable(c.last_activity_at), "lastDiscussion": c.last_discussion, "engagementStage": c.engagement_stage} for c in cs}
     stage = level or ("Connected" if outcome == "Connected" else "Contacted")
     for c in cs:
+        prior_stage = c.engagement_stage
         if not c.last_activity_at or now >= c.last_activity_at:
             c.last_activity_at = now; c.last_discussion = a.summary
             if c.id == primary.id: c.next_action = next_action; c.next_follow_up_at = due
@@ -429,9 +512,10 @@ def create_activity(data: dict[str, Any], user: User = Depends(require_roles("Ad
             previous_owner_id = c.owner_id; c.owner_id = owner_id
             audit(db, user, "Contact ownership transferred after senior meeting", "Contact", c.id, c.stakeholder_id, old={"ownerId": previous_owner_id}, new={"ownerId": owner_id, "meetingLevel": level})
         if outcome == "Route via Vendor Management": c.route_via_vendor_management = True
-        if STAGES.index(stage) > STAGES.index(c.engagement_stage): c.engagement_stage = stage
-    db.add(a)
-    if next_action and due: db.add(FollowUpTask(contact_id=primary.id, title=next_action.strip(), owner_id=owner_id, due_at=due))
+        if STAGES.index(stage) > STAGES.index(c.engagement_stage):
+            c.engagement_stage = stage
+            db.add(PipelineStageHistory(contact_id=c.id, from_stage=prior_stage, to_stage=stage, changed_by_id=user.id, activity_id=a.id))
+    if next_action and due: db.add(FollowUpTask(contact_id=primary.id, title=str(next_action).strip(), owner_id=owner_id, due_at=due))
     enrollments = db.scalars(select(SequenceEnrollment).where(SequenceEnrollment.account_id == primary.account_id, SequenceEnrollment.status == "Active")).all()
     for enrollment in enrollments:
         db.add(OutreachTouch(account_id=primary.account_id, contact_id=primary.id, owner_id=user.id, activity_type=typ, occurred_at=now, outcome=str(outcome), activity_id=a.id, enrollment_id=enrollment.id))
@@ -444,18 +528,80 @@ def create_activity(data: dict[str, Any], user: User = Depends(require_roles("Ad
         else:
             next_number = enrollment.next_step_number + 1
             following = db.scalar(select(SequenceStep).where(SequenceStep.sequence_id == enrollment.sequence_id, SequenceStep.step_number == next_number))
-            if following is None:
-                enrollment.status = "Complete"; enrollment.next_due_at = None
+            if following is None: enrollment.status = "Complete"; enrollment.next_due_at = None
             else:
                 enrollment.next_step_number = next_number
                 enrollment.next_due_at = next_outreach_due(db, now, following.days_after_previous)
-    if typ.startswith("Meeting"):
-        for enrollment in db.scalars(select(SequenceEnrollment).where(SequenceEnrollment.account_id == primary.account_id, SequenceEnrollment.status == "Active")).all():
-            enrollment.status = "Paused"; enrollment.next_due_at = None
-            audit(db, user, "Outreach paused for booked meeting", "SequenceEnrollment", enrollment.id, primary.account.name)
-    audit(db, user, "Activity logged", "Activity", a.id, a.id, new={"type": typ, "outcome": outcome, "meetingLevel": level, "contactIds": selected})
+    audit(db, user, "Activity logged", "Activity", a.id, a.id, new={"accountId": primary.account_id, "type": typ, "outcome": outcome, "meetingLevel": level, "contactIds": selected, "durationMinutes": duration, "status": status})
     for c in cs: audit(db, user, "Contact activity fields updated", "Contact", c.id, c.stakeholder_id, old[c.id], {"lastActivityAt": jsonable(c.last_activity_at), "lastDiscussion": c.last_discussion, "nextAction": c.next_action, "nextFollowUpAt": jsonable(c.next_follow_up_at), "engagementStage": c.engagement_stage, "routeViaVendorManagement": c.route_via_vendor_management})
-    db.commit(); return {"id": a.id, "engagementStage": primary.engagement_stage, "followUpCreated": bool(next_action and due)}
+    db.commit(); db.refresh(a)
+    return {"id": a.id, "engagementStage": primary.engagement_stage, "followUpCreated": bool(next_action and due)}
+
+
+@app.patch("/api/activities/{activity_id}")
+def update_activity(activity_id: str, data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead", "User")), db: Session = Depends(get_db)):
+    activity = db.scalar(select(Activity).options(joinedload(Activity.contact)).where(Activity.id == activity_id))
+    if not activity or (user.role == "User" and activity.contact.owner_id != user.id): raise HTTPException(404, "Activity not found.")
+    before = {"occurredAt": jsonable(activity.occurred_at), "type": activity.type, "outcome": activity.outcome, "meetingLevel": activity.meeting_level, "durationMinutes": activity.duration_minutes, "status": activity.status, "assignedToId": activity.assigned_to_id, "summary": activity.summary, "attendees": activity.attendees}
+    if "occurredAt" in data:
+        occurred_at = parse_datetime(data["occurredAt"])
+        if not occurred_at: raise HTTPException(400, "Choose a valid date and time.")
+        activity.occurred_at = occurred_at
+    if "type" in data:
+        if not check_lookup(db, "ActivityType", data["type"]): raise HTTPException(400, "Choose an approved activity type.")
+        activity.type = data["type"]
+    if "outcome" in data:
+        if not check_lookup(db, "ActivityOutcome", data["outcome"]): raise HTTPException(400, "Choose an approved outcome.")
+        activity.outcome = data["outcome"]
+    if "meetingLevel" in data:
+        if data["meetingLevel"] not in (None, "", "L1", "L2", "L3"): raise HTTPException(400, "Choose a valid meeting stage.")
+        activity.meeting_level = data["meetingLevel"] or None
+    if "durationMinutes" in data:
+        duration = data["durationMinutes"]
+        if duration is not None and not 0 <= int(duration) <= 1440: raise HTTPException(400, "Duration must be between 0 and 1,440 minutes.")
+        activity.duration_minutes = int(duration) if duration is not None else None
+    if "status" in data:
+        if data["status"] not in ("Scheduled", "Completed", "Cancelled"): raise HTTPException(400, "Choose Scheduled, Completed, or Cancelled.")
+        activity.status = data["status"]
+    if "assignedToId" in data:
+        assigned_id = data["assignedToId"] or user.id
+        assigned_user = db.get(User, assigned_id)
+        if not assigned_user or not assigned_user.is_active: raise HTTPException(400, "Choose an active employee for this activity.")
+        if user.role == "User" and assigned_id != user.id: raise HTTPException(403, "Users can only assign activities to themselves.")
+        activity.assigned_to_id = assigned_id
+    if "summary" in data:
+        summary = str(data["summary"]).strip()
+        if not summary or len(summary) > 250: raise HTTPException(400, "Add a summary of at most 250 characters.")
+        activity.summary = summary
+    if "attendees" in data: activity.attendees = data["attendees"]
+    if "participants" in data:
+        rows = data["participants"]
+        if not isinstance(rows, list) or len(rows) > 100: raise HTTPException(400, "Participants must be a list of up to 100 attendees.")
+        activity.participants.clear()
+        for participant in rows:
+            if not isinstance(participant, dict): raise HTTPException(400, "Each participant must be a structured attendee record.")
+            contact = db.get(Contact, participant.get("contactId")) if participant.get("contactId") else None
+            participant_user = db.get(User, participant.get("userId")) if participant.get("userId") else None
+            name = str(participant.get("name") or "").strip() or None
+            if participant.get("contactId") and (not contact or contact.account_id != activity.account_id): raise HTTPException(400, "Meeting stakeholders must belong to the same account.")
+            if participant.get("userId") and (not participant_user or not participant_user.is_active): raise HTTPException(400, "Choose an active CRM participant.")
+            if not contact and not participant_user and not name: raise HTTPException(400, "Each participant needs a CRM contact, employee, or name.")
+            activity.participants.append(ActivityParticipant(contact_id=contact.id if contact else None, user_id=participant_user.id if participant_user else None, external_name=name, participant_type=str(participant.get("participantType") or "Attendee")[:30]))
+    if "nextAction" in data: activity.next_action = data["nextAction"]
+    if "nextActionDueAt" in data: activity.next_action_due_at = parse_datetime(data["nextActionDueAt"])
+    after = {"occurredAt": jsonable(activity.occurred_at), "type": activity.type, "outcome": activity.outcome, "meetingLevel": activity.meeting_level, "durationMinutes": activity.duration_minutes, "status": activity.status, "assignedToId": activity.assigned_to_id, "summary": activity.summary, "attendees": activity.attendees}
+    audit(db, user, "Activity updated", "Activity", activity.id, activity.id, old=before, new=after); db.commit(); db.refresh(activity)
+    return activity_view(activity)
+
+
+@app.delete("/api/activities/{activity_id}", status_code=204)
+def delete_activity(activity_id: str, user: User = Depends(require_roles("Administrator", "BDLead")), db: Session = Depends(get_db)):
+    activity = db.get(Activity, activity_id)
+    if not activity: raise HTTPException(404, "Activity not found.")
+    if db.scalar(select(Requirement.id).where(Requirement.source_meeting_id == activity.id).limit(1)):
+        raise HTTPException(409, "This meeting is the source for a requirement and cannot be deleted.")
+    audit(db, user, "Activity deleted", "Activity", activity.id, activity.id, old={"type": activity.type, "summary": activity.summary, "accountId": activity.account_id})
+    db.delete(activity); db.commit(); return Response(status_code=204)
 
 
 def parse_datetime(value):
@@ -538,22 +684,33 @@ def potential(data, count):
 def create_requirement(data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead", "User")), db: Session = Depends(get_db)):
     c = db.get(Contact, data.get("contactId"))
     if not c or (user.role == "User" and c.owner_id != user.id): raise HTTPException(404, "Stakeholder not found.")
-    meeting = db.scalar(select(Activity).where(Activity.id == data.get("sourceMeetingId"), Activity.contact_id == c.id, Activity.type == "Meeting (formal)", Activity.meeting_level.is_not(None), Activity.attendees.is_not(None)))
-    if not meeting: raise HTTPException(400, "Choose the stakeholder's formal meeting with a level and attendees.")
-    count = int(data.get("positionsRequested") or 0); kind = data.get("engagementType")
-    if not data.get("roleTitle") or len(str(data.get("summary", ""))) > 250 or count < 1: raise HTTPException(400, "Enter a role, summary up to 250 characters, and at least one position.")
+    meeting_id = data.get("sourceMeetingId")
+    meeting = db.get(Activity, meeting_id) if meeting_id else None
+    if meeting_id and (not meeting or meeting.account_id != c.account_id or not meeting.type.startswith("Meeting")):
+        raise HTTPException(400, "Choose a meeting from the selected client, or leave the meeting blank.")
+    req_type = str(data.get("requirementType", "Staffing"))
+    if req_type not in ("Staffing", "Business", "Technical"): raise HTTPException(400, "Choose Staffing, Business, or Technical requirement type.")
+    count = int(data.get("positionsRequested") or (1 if req_type != "Staffing" else 0)); kind = data.get("engagementType", "Contract")
+    if not data.get("roleTitle") or len(str(data.get("summary", ""))) > 250 or count < 1: raise HTTPException(400, "Enter a title, summary up to 250 characters, and at least one position.")
     if kind not in ("Contract", "Permanent hire", "Project/RPO"): raise HTTPException(400, "Choose an approved engagement type.")
-    terms = {"Contract": (data.get("monthlyBillRate"), data.get("contractMonths")), "Permanent hire": (data.get("feePerHire"),), "Project/RPO": (data.get("projectValue"),)}[kind]
-    try:
-        if any(value is None or float(value) <= 0 for value in terms): raise ValueError()
-        if kind == "Contract" and int(data["contractMonths"]) < 1: raise ValueError()
-    except (ValueError, TypeError): raise HTTPException(400, "Enter all required commercial terms for this engagement type; rates and values must be greater than zero.")
+    if req_type == "Staffing":
+        terms = {"Contract": (data.get("monthlyBillRate"), data.get("contractMonths")), "Permanent hire": (data.get("feePerHire"),), "Project/RPO": (data.get("projectValue"),)}[kind]
+        try:
+            if any(value is None or float(value) <= 0 for value in terms): raise ValueError()
+            if kind == "Contract" and int(data["contractMonths"]) < 1: raise ValueError()
+        except (ValueError, TypeError): raise HTTPException(400, "Enter commercial terms for staffing. Rates and values must be greater than zero.")
     margin = default_margin(db, kind) if user.role == "User" else float(data.get("expectedMarginPercent") if data.get("expectedMarginPercent") is not None else default_margin(db, kind))
     if not 0 <= margin <= 100: raise HTTPException(400, "Expected margin must be from 0 to 100.")
-    amount = potential(data, count)
+    amount = potential(data, count) if req_type == "Staffing" else 0
     year = datetime.now(timezone.utc).year; sequence = len(db.scalars(select(Requirement.id).where(Requirement.date_received >= datetime(year, 1, 1, tzinfo=timezone.utc))).all()) + 1
-    r = Requirement(requirement_code=f"REQ-{year}-{sequence:03}", contact_id=c.id, account_id=c.account_id, source_meeting_id=meeting.id, role_title=str(data["roleTitle"]).strip(), skills=data.get("skills"), positions_requested=count, experience_range=data.get("experienceRange"), work_location=data.get("workLocation"), bd_owner=user.full_name, engagement_type=kind, monthly_bill_rate=data.get("monthlyBillRate"), contract_months=data.get("contractMonths"), fee_per_hire=data.get("feePerHire"), project_value=data.get("projectValue"), expected_margin_percent=margin, potential_revenue=amount, potential_bottom_line=amount * margin / 100, summary=str(data.get("summary", "")).strip())
-    r.positions = [Position(position_number=n) for n in range(1, count + 1)]; c.engagement_stage = "Requirement"; db.add(r); db.flush(); audit(db, user, "Requirement created", "Requirement", r.id, r.requirement_code, new={"roleTitle": r.role_title, "positions": count, "potentialRevenue": amount, "sourceMeeting": meeting.id}); db.commit()
+    stack = data.get("technicalStack", [])
+    if not isinstance(stack, list) or any(not isinstance(x, str) for x in stack): raise HTTPException(400, "Technical stack must be a list of text values.")
+    r = Requirement(requirement_code=f"REQ-{year}-{sequence:03}", contact_id=c.id, account_id=c.account_id, source_meeting_id=meeting.id if meeting else None, requirement_type=req_type, business_needs=data.get("businessNeeds"), commercial_expectations=data.get("commercialExpectations"), technical_stack=[x.strip()[:80] for x in stack if x.strip()], technical_specifications=data.get("technicalSpecifications"), technical_deliverables=data.get("technicalDeliverables"), role_title=str(data["roleTitle"]).strip(), skills=data.get("skills"), positions_requested=count, experience_range=data.get("experienceRange"), work_location=data.get("workLocation"), bd_owner=user.full_name, engagement_type=kind, monthly_bill_rate=data.get("monthlyBillRate"), contract_months=data.get("contractMonths"), fee_per_hire=data.get("feePerHire"), project_value=data.get("projectValue"), expected_margin_percent=margin, potential_revenue=amount, potential_bottom_line=amount * margin / 100, summary=str(data.get("summary", "")).strip(), status="New")
+    r.positions = [Position(position_number=n) for n in range(1, count + 1)]
+    if c.engagement_stage != "Requirement":
+        old_stage = c.engagement_stage; c.engagement_stage = "Requirement"; db.flush()
+        db.add(PipelineStageHistory(contact_id=c.id, from_stage=old_stage, to_stage="Requirement", changed_by_id=user.id, activity_id=meeting.id if meeting else None))
+    db.add(r); db.flush(); audit(db, user, "Requirement created", "Requirement", r.id, r.requirement_code, new={"requirementType": req_type, "roleTitle": r.role_title, "positions": count, "potentialRevenue": amount, "sourceMeeting": meeting.id if meeting else None}); db.commit()
     r = db.scalar(select(Requirement).options(joinedload(Requirement.contact), joinedload(Requirement.account), joinedload(Requirement.positions)).where(Requirement.id == r.id)); return requirement_view(r, user.role != "User")
 
 
@@ -568,9 +725,11 @@ def update_requirement(requirement_id: str, data: dict[str, Any], user: User = D
     bill_rate = data.get("monthlyBillRate", r.monthly_bill_rate); months = data.get("contractMonths", r.contract_months); fee = data.get("feePerHire", r.fee_per_hire); project = data.get("projectValue", r.project_value)
     try:
         if not title or len(title) > 160 or count < 1 or len(summary) > 250: raise ValueError()
-        terms = (bill_rate, months) if r.engagement_type == "Contract" else (fee,) if r.engagement_type == "Permanent hire" else (project,)
+        req_type = str(data.get("requirementType", r.requirement_type))
+        if req_type not in ("Staffing", "Business", "Technical"): raise ValueError()
+        terms = ((bill_rate, months) if r.engagement_type == "Contract" else (fee,) if r.engagement_type == "Permanent hire" else (project,)) if req_type == "Staffing" else ()
         if any(value is None or float(value) <= 0 for value in terms): raise ValueError()
-        if r.engagement_type == "Contract" and int(months) < 1: raise ValueError()
+        if req_type == "Staffing" and r.engagement_type == "Contract" and int(months) < 1: raise ValueError()
         margin = r.expected_margin_percent if user.role == "User" else float(data.get("expectedMarginPercent", r.expected_margin_percent))
         if margin is None or not 0 <= float(margin) <= 100: raise ValueError()
     except (TypeError, ValueError): raise HTTPException(400, "Enter a valid role, position count, summary, commercial terms, and margin.")
@@ -586,7 +745,14 @@ def update_requirement(requirement_id: str, data: dict[str, Any], user: User = D
         if len(r.positions) > count: raise HTTPException(400, "Only unassigned open positions can be removed.")
 
     r.role_title = title; r.skills = data.get("skills", r.skills); r.positions_requested = count; r.experience_range = data.get("experienceRange", r.experience_range); r.work_location = data.get("workLocation", r.work_location); r.monthly_bill_rate = bill_rate; r.contract_months = months; r.fee_per_hire = fee; r.project_value = project; r.expected_margin_percent = margin; r.summary = summary
-    r.potential_revenue = potential({"engagementType": r.engagement_type, "monthlyBillRate": bill_rate, "contractMonths": months, "feePerHire": fee, "projectValue": project}, count)
+    req_type = str(data.get("requirementType", r.requirement_type))
+    r.requirement_type = req_type
+    r.business_needs = data.get("businessNeeds", r.business_needs)
+    r.commercial_expectations = data.get("commercialExpectations", r.commercial_expectations)
+    r.technical_stack = data.get("technicalStack", r.technical_stack or [])
+    r.technical_specifications = data.get("technicalSpecifications", r.technical_specifications)
+    r.technical_deliverables = data.get("technicalDeliverables", r.technical_deliverables)
+    r.potential_revenue = potential({"engagementType": r.engagement_type, "monthlyBillRate": bill_rate, "contractMonths": months, "feePerHire": fee, "projectValue": project}, count) if req_type == "Staffing" else 0
     r.potential_bottom_line = r.potential_revenue * float(margin) / 100; recalculate(r)
     if r.status != "On Hold": r.status = derive_status(r)
     after = {"roleTitle": r.role_title, "skills": r.skills, "positionsRequested": r.positions_requested, "experienceRange": r.experience_range, "workLocation": r.work_location, "monthlyBillRate": r.monthly_bill_rate, "contractMonths": r.contract_months, "feePerHire": r.fee_per_hire, "projectValue": r.project_value, "expectedMarginPercent": r.expected_margin_percent, "potentialRevenue": r.potential_revenue, "potentialBottomLine": r.potential_bottom_line, "summary": r.summary}
@@ -644,6 +810,196 @@ def update_position(requirement_id: str, position_id: str, data: dict[str, Any],
     audit(db, user, "Candidate dropped; position reopened" if requested_status == "Dropped" else "Position fulfilment changed", "Requirement", r.id, r.requirement_code, before, after)
     if old_status != r.status: audit(db, user, "Requirement stage derived from fulfilment", "Requirement", r.id, r.requirement_code, old_status, r.status)
     db.commit(); return requirement_view(r, user.role != "User")
+
+
+CANDIDATE_STAGES = ("Added", "Contacted", "Connected", "Interviewed", "Sourced", "Submitted", "Client Review", "L1", "L2", "L3", "Offer Negotiation", "Selected", "Onboarded")
+CANDIDATE_STATUSES = ("In Process", "Rejected", "Withdrawn", "Selected", "Onboarded")
+
+
+def candidate_view(candidate: Candidate) -> dict[str, Any]:
+    return {"id": candidate.id, "fullName": candidate.full_name, "email": candidate.email, "phone": candidate.phone, "designation": candidate.designation, "skills": candidate.skills or [], "experienceYears": float(candidate.experience_years) if candidate.experience_years is not None else None, "location": candidate.location, "source": candidate.source, "notes": candidate.notes, "resumeFileName": candidate.resume_file_name, "createdAt": jsonable(candidate.created_at)}
+
+
+@app.get("/api/candidates")
+def search_candidates(search: str | None = None, user: User = Depends(caller), db: Session = Depends(get_db)):
+    query = select(Candidate)
+    if user.role == "User": query = query.join(RequirementCandidate, RequirementCandidate.candidate_id == Candidate.id).join(Requirement, Requirement.id == RequirementCandidate.requirement_id).where(Requirement.contact.has(Contact.owner_id == user.id)).distinct()
+    if search:
+        term = f"%{search.strip()}%"
+        query = query.where(or_(Candidate.full_name.ilike(term), Candidate.email.ilike(term), Candidate.designation.ilike(term), Candidate.location.ilike(term), cast(Candidate.skills, Text).ilike(term)))
+    rows = db.scalars(query.order_by(Candidate.full_name).limit(100)).unique().all()
+    return [candidate_view(row) for row in rows]
+
+
+@app.post("/api/requirements/{requirement_id}/candidate-matches")
+async def ai_candidate_matches(requirement_id: str, user: User = Depends(caller), db: Session = Depends(get_db)):
+    requirement = db.get(Requirement, requirement_id)
+    if not requirement or (user.role == "User" and not db.scalar(select(Contact.id).where(Contact.id == requirement.contact_id, Contact.owner_id == user.id))):
+        raise HTTPException(404, "Requirement not found.")
+    if not settings.ai_service_url or not settings.ai_service_shared_key:
+        raise HTTPException(503, "AI matching is not configured. Showing transparent demo matching instead.")
+    candidate_query = select(Candidate)
+    if user.role == "User":
+        candidate_query = candidate_query.join(RequirementCandidate, RequirementCandidate.candidate_id == Candidate.id).join(Requirement, Requirement.id == RequirementCandidate.requirement_id).where(Requirement.contact.has(Contact.owner_id == user.id)).distinct()
+    candidates = db.scalars(candidate_query.order_by(Candidate.full_name).limit(100)).unique().all()
+    if not candidates:
+        return {"provider": "OpenAI", "model": "gpt-4o-mini", "matches": []}
+    # Only send role-relevant attributes; candidate names, contact data, resume content,
+    # notes, and current selection outcomes stay in the CRM database.
+    request_body = {
+        "roleTitle": requirement.role_title,
+        "keySkills": requirement.skills,
+        "experienceRange": requirement.experience_range,
+        "workLocation": requirement.work_location,
+        "candidates": [{"candidateId": candidate.id, "designation": candidate.designation, "skills": candidate.skills or [], "experienceYears": float(candidate.experience_years) if candidate.experience_years is not None else None, "location": candidate.location} for candidate in candidates],
+    }
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(40.0, connect=8.0)) as client:
+            response = await client.post(f"{settings.ai_service_url.rstrip('/')}/match-candidates", json=request_body, headers={"X-AI-Service-Key": settings.ai_service_shared_key})
+            response.raise_for_status()
+            result = response.json()
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code in (401, 503): raise HTTPException(error.response.status_code, "AI matching is unavailable. Check AI service configuration.") from error
+        raise HTTPException(502, "AI matching is temporarily unavailable.") from error
+    except (httpx.HTTPError, ValueError) as error:
+        raise HTTPException(502, "AI matching is temporarily unavailable.") from error
+    allowed_ids = {candidate.id for candidate in candidates}
+    matches = [item for item in result.get("matches", []) if isinstance(item, dict) and item.get("candidateId") in allowed_ids]
+    return {"provider": result.get("provider", "OpenAI"), "model": result.get("model", "gpt-4o-mini"), "matches": matches}
+
+
+@app.get("/api/requirements/{requirement_id}/candidates")
+def requirement_candidates(requirement_id: str, user: User = Depends(caller), db: Session = Depends(get_db)):
+    requirement = db.get(Requirement, requirement_id)
+    if not requirement or (user.role == "User" and not db.scalar(select(Contact.id).where(Contact.id == requirement.contact_id, Contact.owner_id == user.id))): raise HTTPException(404, "Requirement not found.")
+    rows = db.scalars(select(RequirementCandidate).options(joinedload(RequirementCandidate.candidate), joinedload(RequirementCandidate.stage_history)).where(RequirementCandidate.requirement_id == requirement.id).order_by(RequirementCandidate.candidate_id, RequirementCandidate.cycle_number)).unique().all()
+    return [{"id": row.id, "candidate": candidate_view(row.candidate), "cycle": row.cycle_number, "stage": row.stage, "status": row.status, "selectionLocked": row.selection_locked, "history": [{"stage": h.stage, "status": h.status, "feedback": h.feedback, "interviewAt": jsonable(h.interview_at), "interviewerId": h.interviewer_id, "changedAt": jsonable(h.changed_at)} for h in row.stage_history]} for row in rows]
+
+
+@app.post("/api/requirements/{requirement_id}/candidates", status_code=201)
+def add_requirement_candidate(requirement_id: str, data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead", "User")), db: Session = Depends(get_db)):
+    requirement = db.get(Requirement, requirement_id)
+    if not requirement or (user.role == "User" and not db.scalar(select(Contact.id).where(Contact.id == requirement.contact_id, Contact.owner_id == user.id))): raise HTTPException(404, "Requirement not found.")
+    candidate = db.get(Candidate, data.get("candidateId")) if data.get("candidateId") else None
+    if data.get("candidateId") and not candidate: raise HTTPException(404, "Candidate not found.")
+    if not candidate:
+        name = str(data.get("fullName", "")).strip(); email = str(data.get("email") or "").strip().lower() or None
+        if not name or len(name) > 160: raise HTTPException(400, "Candidate name is required.")
+        if email: candidate = db.scalar(select(Candidate).where(func.lower(Candidate.email) == email))
+        if not candidate:
+            skills = data.get("skills", [])
+            if not isinstance(skills, list) or any(not isinstance(x, str) for x in skills): raise HTTPException(400, "Skills must be a list of text values.")
+            candidate = Candidate(full_name=name, email=email, phone=data.get("phone"), designation=data.get("designation"), skills=[x.strip()[:80] for x in skills if x.strip()], experience_years=data.get("experienceYears"), location=data.get("location"), source=data.get("source"), notes=data.get("notes"), created_by_id=user.id)
+            db.add(candidate); db.flush(); audit(db, user, "Candidate created", "Candidate", candidate.id, candidate.full_name, new={"skills": candidate.skills, "source": candidate.source})
+    stage = str(data.get("stage", "Added")); status = str(data.get("status", "In Process"))
+    lock = bool(data.get("selectionLocked"))
+    if stage not in CANDIDATE_STAGES or status not in CANDIDATE_STATUSES or ((stage in ("Selected", "Onboarded") or status in ("Selected", "Onboarded")) and not lock) or (lock and (stage not in ("Selected", "Onboarded") or status not in ("Selected", "Onboarded"))): raise HTTPException(400, "Choose a valid starting stage and status; final selection must be explicitly confirmed.")
+    previous = db.scalar(select(RequirementCandidate).where(RequirementCandidate.requirement_id == requirement.id, RequirementCandidate.candidate_id == candidate.id).order_by(RequirementCandidate.cycle_number.desc()))
+    if previous and previous.selection_locked: raise HTTPException(409, "This candidate is already finally selected for this requirement.")
+    if previous and previous.status not in ("Rejected", "Withdrawn"): raise HTTPException(409, "This candidate already has an active selection cycle for this requirement.")
+    cycle = (previous.cycle_number + 1) if previous else 1
+    link = RequirementCandidate(requirement_id=requirement.id, candidate_id=candidate.id, cycle_number=cycle, stage=stage, status=status, selection_locked=lock, created_by_id=user.id)
+    db.add(link); db.flush()
+    interviewer_id = data.get("interviewerId")
+    if interviewer_id and (not db.get(User, interviewer_id) or not db.get(User, interviewer_id).is_active): raise HTTPException(400, "Choose an active interviewer.")
+    db.add(CandidateStageHistory(application_id=link.id, stage=stage, status=status, feedback=str(data.get("feedback") or "").strip() or None, interview_at=parse_datetime(data.get("interviewAt")), interviewer_id=interviewer_id, changed_by_id=user.id))
+    audit(db, user, "Candidate added to requirement", "RequirementCandidate", link.id, requirement.requirement_code, new={"candidateId": candidate.id, "candidate": candidate.full_name, "cycle": cycle, "stage": stage, "status": status})
+    db.commit(); return {"id": link.id, "candidate": candidate_view(candidate), "cycle": cycle, "stage": stage, "status": status, "selectionLocked": link.selection_locked}
+
+
+@app.post("/api/requirements/{requirement_id}/candidates/{application_id}/resume")
+async def upload_candidate_resume(requirement_id: str, application_id: str, file: UploadFile = File(...), user: User = Depends(require_roles("Administrator", "BDLead", "User")), db: Session = Depends(get_db)):
+    link = db.scalar(select(RequirementCandidate).join(Requirement).where(RequirementCandidate.id == application_id, RequirementCandidate.requirement_id == requirement_id))
+    if not link or (user.role == "User" and not db.scalar(select(Contact.id).where(Contact.id == link.requirement.contact_id, Contact.owner_id == user.id))): raise HTTPException(404, "Candidate selection cycle not found.")
+    file_name = (file.filename or "resume.pdf").replace("\\", "/").split("/")[-1][:255]
+    if not file_name.lower().endswith(".pdf") or file.content_type not in ("application/pdf", "application/octet-stream"):
+        raise HTTPException(400, "Upload a PDF resume.")
+    content = await file.read(5 * 1024 * 1024 + 1)
+    if len(content) > 5 * 1024 * 1024: raise HTTPException(413, "Resume files must be 5 MB or smaller.")
+    if not content.startswith(b"%PDF-"): raise HTTPException(400, "The selected file is not a valid PDF.")
+    candidate = link.candidate
+    before = {"resumeFileName": candidate.resume_file_name}
+    candidate.resume_file_name = file_name
+    candidate.resume_content_type = "application/pdf"
+    candidate.resume_data = content
+    audit(db, user, "Candidate resume uploaded", "Candidate", candidate.id, candidate.full_name, old=before, new={"resumeFileName": file_name})
+    db.commit()
+    return {"candidateId": candidate.id, "resumeFileName": candidate.resume_file_name}
+
+
+@app.get("/api/requirements/{requirement_id}/candidates/{application_id}/resume")
+def download_candidate_resume(requirement_id: str, application_id: str, user: User = Depends(caller), db: Session = Depends(get_db)):
+    link = db.scalar(select(RequirementCandidate).join(Requirement).where(RequirementCandidate.id == application_id, RequirementCandidate.requirement_id == requirement_id))
+    if not link or (user.role == "User" and not db.scalar(select(Contact.id).where(Contact.id == link.requirement.contact_id, Contact.owner_id == user.id))): raise HTTPException(404, "Candidate selection cycle not found.")
+    candidate = link.candidate
+    if not candidate.resume_data: raise HTTPException(404, "No resume is attached to this candidate.")
+    file_name = (candidate.resume_file_name or "resume.pdf").replace('"', "")
+    return Response(content=candidate.resume_data, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{file_name}"', "X-Content-Type-Options": "nosniff"})
+
+
+@app.patch("/api/requirements/{requirement_id}/candidates/{application_id}")
+def update_requirement_candidate(requirement_id: str, application_id: str, data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead", "User")), db: Session = Depends(get_db)):
+    link = db.scalar(select(RequirementCandidate).join(Requirement).where(RequirementCandidate.id == application_id, RequirementCandidate.requirement_id == requirement_id))
+    if not link or (user.role == "User" and not db.scalar(select(Contact.id).where(Contact.id == link.requirement.contact_id, Contact.owner_id == user.id))): raise HTTPException(404, "Candidate selection cycle not found.")
+    stage = str(data.get("stage", link.stage)); status = str(data.get("status", link.status)); lock = bool(data.get("selectionLocked", link.selection_locked))
+    if stage not in CANDIDATE_STAGES or status not in CANDIDATE_STATUSES: raise HTTPException(400, "Choose an approved candidate stage and status.")
+    if lock and (stage not in ("Selected", "Onboarded") or status not in ("Selected", "Onboarded")): raise HTTPException(409, "Selection can only be locked after the final selection stage is confirmed.")
+    if status in ("Selected", "Onboarded") and not lock: raise HTTPException(409, "Confirm final selection before marking a candidate selected or onboarded.")
+    interviewer_id = data.get("interviewerId")
+    if interviewer_id and (not db.get(User, interviewer_id) or not db.get(User, interviewer_id).is_active): raise HTTPException(400, "Choose an active interviewer.")
+    interview_at = parse_datetime(data.get("interviewAt")); feedback = str(data.get("feedback") or "").strip() or None
+    old = {"stage": link.stage, "status": link.status, "selectionLocked": link.selection_locked}
+    link.stage = stage; link.status = status; link.selection_locked = lock
+    history = CandidateStageHistory(application_id=link.id, stage=stage, status=status, feedback=feedback, interview_at=interview_at, interviewer_id=interviewer_id, changed_by_id=user.id)
+    db.add(history); audit(db, user, "Candidate selection cycle updated", "RequirementCandidate", link.id, link.requirement.requirement_code, old=old, new={"stage": stage, "status": status, "selectionLocked": lock, "feedback": feedback})
+    db.commit(); return {"id": link.id, "stage": stage, "status": status, "selectionLocked": lock, "historyId": history.id}
+
+
+def candidate_activity_view(item: CandidateActivity) -> dict[str, Any]:
+    return {"id": item.id, "candidateId": item.candidate_id, "applicationId": item.application_id, "type": item.type, "occurredAt": jsonable(item.occurred_at), "durationMinutes": item.duration_minutes, "status": item.status, "summary": item.summary, "nextAction": item.next_action, "nextActionDueAt": jsonable(item.next_action_due_at), "assignedToId": item.assigned_to_id, "assignedTo": item.assigned_to.full_name if item.assigned_to else None, "loggedBy": item.logged_by.full_name if item.logged_by else None}
+
+
+def candidate_accessible_to_user(db: Session, candidate_id: str, user: User) -> bool:
+    if user.role != "User": return True
+    return bool(db.scalar(select(RequirementCandidate.id).join(Requirement).join(Contact).where(RequirementCandidate.candidate_id == candidate_id, Contact.owner_id == user.id).limit(1)))
+
+
+@app.get("/api/candidates/{candidate_id}/activities")
+def candidate_activities(candidate_id: str, user: User = Depends(caller), db: Session = Depends(get_db)):
+    candidate = db.get(Candidate, candidate_id)
+    if not candidate or not candidate_accessible_to_user(db, candidate_id, user): raise HTTPException(404, "Candidate not found.")
+    rows = db.scalars(select(CandidateActivity).options(joinedload(CandidateActivity.assigned_to), joinedload(CandidateActivity.logged_by)).where(CandidateActivity.candidate_id == candidate_id).order_by(CandidateActivity.occurred_at.desc())).unique().all()
+    return [candidate_activity_view(item) for item in rows]
+
+
+@app.post("/api/candidates/{candidate_id}/activities", status_code=201)
+def create_candidate_activity(candidate_id: str, data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead", "User")), db: Session = Depends(get_db)):
+    candidate = db.get(Candidate, candidate_id)
+    if not candidate or not candidate_accessible_to_user(db, candidate_id, user): raise HTTPException(404, "Candidate not found.")
+    application_id = data.get("applicationId")
+    application = db.get(RequirementCandidate, application_id) if application_id else None
+    if application_id and (not application or application.candidate_id != candidate_id): raise HTTPException(400, "Choose a valid selection cycle for this candidate.")
+    typ = str(data.get("type") or "").strip()
+    if not check_lookup(db, "ActivityType", typ): raise HTTPException(400, "Choose an approved activity type.")
+    summary = str(data.get("summary") or "").strip()
+    if not summary or len(summary) > 500: raise HTTPException(400, "Add a summary of up to 500 characters.")
+    duration = data.get("durationMinutes")
+    if duration is not None and (int(duration) < 0 or int(duration) > 1440): raise HTTPException(400, "Duration must be between 0 and 1,440 minutes.")
+    occurred_at = parse_datetime(data.get("occurredAt")) or datetime.now(timezone.utc)
+    status = str(data.get("status") or ("Scheduled" if occurred_at > datetime.now(timezone.utc) else "Completed"))
+    if status not in ("Scheduled", "Completed", "Cancelled"): raise HTTPException(400, "Activity status must be Scheduled, Completed, or Cancelled.")
+    assigned_to_id = data.get("assignedToId") or user.id
+    assigned_user = db.get(User, assigned_to_id)
+    if not assigned_user or not assigned_user.is_active: raise HTTPException(400, "Choose an active employee.")
+    if user.role == "User" and assigned_to_id != user.id: raise HTTPException(403, "Users can only assign activities to themselves.")
+    next_action = str(data.get("nextAction") or "").strip() or None
+    next_action_due_at = parse_datetime(data.get("nextActionDueAt"))
+    if bool(next_action) != bool(next_action_due_at): raise HTTPException(400, "Enter both the next action and its due date.")
+    activity = CandidateActivity(candidate_id=candidate_id, application_id=application.id if application else None, type=typ, occurred_at=occurred_at, duration_minutes=int(duration) if duration is not None else None, status=status, summary=summary, next_action=next_action, next_action_due_at=next_action_due_at, assigned_to_id=assigned_to_id, logged_by_id=user.id)
+    db.add(activity); db.flush()
+    audit(db, user, "Candidate activity logged", "CandidateActivity", activity.id, candidate.full_name, new={"candidateId": candidate.id, "applicationId": activity.application_id, "type": typ, "summary": summary, "status": status})
+    db.commit(); db.refresh(activity)
+    return candidate_activity_view(activity)
 
 
 @app.get("/api/contact-views")
@@ -882,6 +1238,57 @@ def reports_dashboard(user: User = Depends(caller), db: Session = Depends(get_db
         if missing: by_quality.append({"id": c.id, "fullName": c.full_name, "missing": missing})
     max_date = max([a.occurred_at for a in acts if a.occurred_at.astimezone(india).date() <= today] + [r.date_received for r in rs if r.date_received.astimezone(india).date() <= today], default=None)
     return {"generatedAt": jsonable(now), "weekStart": week_start.isoformat(), "today": today.isoformat(), "latestRecordAt": jsonable(max_date), "summary": {"mappedContacts": len(cs), "meetingsHeld": sum(a.type.startswith("Meeting") and a.occurred_at.astimezone(india).date() <= today for a in acts), "openRequirements": len(open_rs), "openPositions": sum(r.positions_requested for r in open_rs), "overdueFollowUps": len(overdue)}, "relationshipDistribution": ratings, "dataQuality": None if user.role == "User" else {"contactsReviewed": len(cs), "contactsWithGaps": len(by_quality), "completenessPercent": round((len(cs) - len(by_quality)) / len(cs) * 100, 1) if cs else 100, "records": by_quality}, "pipeline": pipeline, "activityByPerson": list(by_person.values()), "weekActivities": [{"id": a.id, "contactId": a.contact_id, "date": a.occurred_at.astimezone(india).date().isoformat(), "loggedBy": a.logged_by.full_name if a.logged_by else "CRM user", "type": a.type, "outcome": a.outcome} for a in week], "overdueTasks": [{"id": t.id, "contactId": t.contact_id, "contact": t.contact.full_name, "title": t.title, "owner": t.owner.full_name, "dueDate": t.due_at.astimezone(india).date().isoformat()} for t in overdue], "requirementsByStatus": rstatuses, "openRequirementsList": [{"id": r.id, "roleTitle": r.role_title, "positions": r.positions_requested, "status": r.status} for r in open_rs], "quietContacts": [{"id": c.id, "fullName": c.full_name, "designation": c.designation, "owner": c.owner.full_name if c.owner else "Unassigned", "lastActivityAt": jsonable(c.last_activity_at.astimezone(india).date()) if c.last_activity_at else None} for c in quiet], "hierarchy": [{"id": c.id, "fullName": c.full_name, "designation": c.designation, "relationshipRating": c.relationship_rating, "reportsToId": c.reports_to_id, "reportsTo": c.reports_to.full_name if c.reports_to else None} for c in cs]}
+
+
+@app.patch("/api/contacts/{contact_id}/stage")
+def update_contact_stage(contact_id: str, data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead", "User")), db: Session = Depends(get_db)):
+    contact = db.scalar(select(Contact).options(joinedload(Contact.account)).where(Contact.id == contact_id))
+    if not contact or (user.role == "User" and contact.owner_id != user.id): raise HTTPException(404, "Stakeholder not found.")
+    stage = str(data.get("stage", ""))
+    if stage not in STAGES: raise HTTPException(400, "Choose an available pipeline stage.")
+    before = contact.engagement_stage
+    if before == stage: return {"contactId": contact.id, "stage": stage, "changed": False}
+    contact.engagement_stage = stage
+    db.add(PipelineStageHistory(contact_id=contact.id, from_stage=before, to_stage=stage, changed_by_id=user.id))
+    audit(db, user, "Stakeholder pipeline stage changed", "Contact", contact.id, contact.stakeholder_id, old={"stage": before}, new={"stage": stage})
+    db.commit()
+    return {"contactId": contact.id, "stage": stage, "changed": True}
+
+
+@app.get("/api/pipeline/history")
+def pipeline_history(contactId: str | None = None, user: User = Depends(caller), db: Session = Depends(get_db)):
+    query = select(PipelineStageHistory).options(joinedload(PipelineStageHistory.contact), joinedload(PipelineStageHistory.changed_by)).order_by(PipelineStageHistory.changed_at.desc())
+    if contactId: query = query.where(PipelineStageHistory.contact_id == contactId)
+    if user.role == "User": query = query.join(Contact, PipelineStageHistory.contact_id == Contact.id).where(Contact.owner_id == user.id)
+    rows = db.scalars(query.limit(500)).unique().all()
+    return [{"id": row.id, "contactId": row.contact_id, "contact": row.contact.full_name, "account": row.contact.account.name, "fromStage": row.from_stage, "toStage": row.to_stage, "changedBy": row.changed_by.full_name if row.changed_by else "Former CRM user", "changedAt": jsonable(row.changed_at), "activityId": row.activity_id} for row in rows]
+
+
+@app.get("/api/reports/engagement")
+def engagement_report(accountId: str | None = None, user: User = Depends(caller), db: Session = Depends(get_db)):
+    contacts = visible_contacts(db, user)
+    if accountId: contacts = [c for c in contacts if c.account_id == accountId]
+    contact_ids = {c.id for c in contacts}
+    if not contact_ids: return {"clients": [], "companies": [], "summary": {"activities": 0, "minutes": 0, "meetings": 0, "pendingFollowUps": 0, "completedFollowUps": 0}}
+    activities = db.scalars(select(Activity).options(joinedload(Activity.logged_by)).where(Activity.contact_id.in_(contact_ids) | Activity.related_contact_ids.overlap(list(contact_ids))).order_by(Activity.occurred_at.desc())).unique().all()
+    tasks = db.scalars(select(FollowUpTask).options(joinedload(FollowUpTask.owner)).where(FollowUpTask.contact_id.in_(contact_ids))).all()
+    grouped: dict[str, dict[str, Any]] = {c.id: {"contactId": c.id, "client": c.full_name, "accountId": c.account_id, "company": c.account.name, "owner": c.owner.full_name if c.owner else "Unassigned", "activityCount": 0, "minutes": 0, "meetings": 0, "completedFollowUps": 0, "pendingFollowUps": 0, "lastActivityAt": None} for c in contacts}
+    for item in activities:
+        for contact_id in {item.contact_id, *(item.related_contact_ids or [])} & contact_ids:
+            row = grouped[contact_id]; row["activityCount"] += 1; row["minutes"] += item.duration_minutes or 0
+            row["meetings"] += int(item.type.startswith("Meeting"))
+            when = item.occurred_at.isoformat()
+            if row["lastActivityAt"] is None or when > row["lastActivityAt"]: row["lastActivityAt"] = when
+    for task in tasks:
+        row = grouped[task.contact_id]
+        row["completedFollowUps" if task.status == "Completed" else "pendingFollowUps"] += 1
+    clients = sorted(grouped.values(), key=lambda row: (row["minutes"], row["activityCount"]), reverse=True)
+    companies: dict[str, dict[str, Any]] = {}
+    for row in clients:
+        company = companies.setdefault(row["accountId"], {"accountId": row["accountId"], "company": row["company"], "clientCount": 0, "activityCount": 0, "minutes": 0, "meetings": 0, "completedFollowUps": 0, "pendingFollowUps": 0})
+        company["clientCount"] += 1
+        for key in ("activityCount", "minutes", "meetings", "completedFollowUps", "pendingFollowUps"): company[key] += row[key]
+    return {"clients": clients, "companies": sorted(companies.values(), key=lambda row: row["minutes"], reverse=True), "summary": {"activities": sum(row["activityCount"] for row in clients), "minutes": sum(row["minutes"] for row in clients), "meetings": sum(row["meetings"] for row in clients), "pendingFollowUps": sum(row["pendingFollowUps"] for row in clients), "completedFollowUps": sum(row["completedFollowUps"] for row in clients)}}
 
 
 def csv_response(filename: str, headers: list[str], rows: list[list[Any]], db: Session, user: User):

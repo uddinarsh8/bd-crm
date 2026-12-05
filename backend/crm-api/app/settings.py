@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: str = ""
     smtp_from: str = ""
+    ai_service_url: str = ""
+    ai_service_shared_key: str = ""
     create_schema_on_start: bool = False
 
     @field_validator("database_url", mode="before")

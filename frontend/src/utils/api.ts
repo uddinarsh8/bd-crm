@@ -32,6 +32,23 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   return payload as T;
 }
 
+export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
+  if (!API_URL) throw new Error('Set VITE_API_URL to connect the CRM API.');
+  const token = sessionStorage.getItem(apiTokenKey);
+  const response = await fetch(`${API_URL}${path}`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: formData,
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = payload.detail && typeof payload.detail === 'object' ? payload.detail as Record<string, unknown> : {};
+    const normalized = { ...detail, ...payload };
+    throw new Error(String(normalized.error ?? normalized.message ?? normalized.detail ?? `Upload failed (${response.status}).`));
+  }
+  return payload as T;
+}
+
 export async function apiDownload(path: string, fileName: string): Promise<void> {
   if (!API_URL) throw new Error('Set VITE_API_URL to connect the CRM API.');
   const token = sessionStorage.getItem(apiTokenKey);

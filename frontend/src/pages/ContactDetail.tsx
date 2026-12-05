@@ -22,19 +22,43 @@ function ScorecardMetrics({ title, metrics, canViewMargins = true }: { title: st
 
 export default function ContactDetail() {
   const { id } = useParams();
-  const { contacts, setContacts, activities, requirements, canEdit, role, userName, addAudit, accounts, users, refreshFromApi, lookups, setRecentContactIds } = useApp();
+  const { contacts, setContacts, activities, requirements, auditEntries, canEdit, role, userName, addAudit, accounts, users, refreshFromApi, lookups, setRecentContactIds } = useApp();
   const locations = lookups.Location?.length ? lookups.Location : LOCATIONS;
   const ratings = lookups.RelationshipRating?.length ? lookups.RelationshipRating : RELATIONSHIP_STATUSES;
   const contact = contacts.find(item => item.id === id);
   const [draft, setDraft] = useState<Contact | null>(null);
   const [message, setMessage] = useState('');
+  const [stageHistory, setStageHistory] = useState<Array<{toStage:string;changedBy:string}>>([]);
   useEffect(() => {
     if (!id) return;
     setRecentContactIds(previous => [id, ...previous.filter(contactId => contactId !== id)].slice(0, 8));
     if (apiEnabled) void apiRequest(`/api/contacts/${id}/view`, { method: 'POST' }).catch(() => undefined);
   }, [id]);
+  useEffect(() => {
+    if (!id || !apiEnabled) { setStageHistory([]); return; }
+    let active = true;
+    void apiRequest<Array<{toStage:string;changedBy:string}>>(`/api/pipeline/history?contactId=${encodeURIComponent(id)}`)
+      .then(rows => { if (active) setStageHistory(rows); })
+      .catch(() => { if (active) setStageHistory([]); });
+    return () => { active = false; };
+  }, [id]);
   const current = draft || contact;
   const mine = activities.filter(activity => activity.contactIds.includes(id || '')).sort((a, b) => b.date.localeCompare(a.date));
+  const stageHandler = (stage: typeof STAGES[number]) => {
+    const savedMove = stageHistory.find(item => item.toStage === stage);
+    if (savedMove?.changedBy) return savedMove.changedBy;
+    const localMove = auditEntries.find(entry => entry.action === 'Stakeholder pipeline stage changed' && entry.recordId === contact?.stakeholderId && (() => { try { return JSON.parse(entry.newValue || '{}').stage === stage; } catch { return false; } })());
+    if (localMove?.user) return localMove.user;
+    if (stage === 'Mapped') return contact?.bdOwner || 'Not recorded';
+    if (stage === 'Requirement') return requirements.find(item => item.raisedByContactId === id || item.raisedBy === contact?.fullName)?.bdOwner || 'Not recorded';
+    const linked = mine.filter(activity => stage === 'Contacted'
+      ? !activity.type.startsWith('Meeting')
+      : stage === 'Connected'
+        ? activity.outcome?.toLowerCase() === 'connected'
+        : activity.type.startsWith('Meeting') && activity.meetingLevel === stage)
+      .sort((a, b) => a.date.localeCompare(b.date))[0];
+    return linked ? (linked.assignedTo || linked.loggedBy || 'Not recorded') : 'Not recorded';
+  };
   const contactRequirements = requirements.filter(requirement => requirement.raisedByContactId === id || requirement.raisedBy === contact?.fullName);
   const directReports = contacts.filter(item => item.reportsTo === contact?.fullName);
   const requirementsFor = (personIds: Set<string>) => requirements.filter(requirement => personIds.has(requirement.raisedByContactId || '') || [...personIds].some(personId => contacts.find(item => item.id === personId)?.fullName === requirement.raisedBy));
@@ -92,7 +116,7 @@ export default function ContactDetail() {
 
   return <div className="space-y-4">
     <section className="card p-5 md:p-6"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="text-xs uppercase tracking-wide text-muted">{contact.stakeholderId} · {contact.account}</div><h1 className="mt-1 text-2xl font-bold">{contact.fullName}{contact.routeViaVendor && <VendorBadge />}</h1><p className="mt-1 text-muted">{contact.designation} · {contact.vertical} · {contact.location}</p></div><span className={`badge ${statusColor(contact.relationshipStatus)}`}>{contact.relationshipStatus}</span></div>
-      <div className="mt-5"><div className="flex items-center justify-between text-xs"><span className="text-muted">Relationship progress</span><b>{contact.highestStage}</b></div><div className="mt-2 grid grid-cols-7 gap-1">{STAGES.map((stage, index) => <div key={stage}><div className={`h-1.5 rounded-full ${index <= Math.max(0, STAGES.indexOf(contact.highestStage)) ? 'bg-[#ff3d8b]' : 'bg-slate-200'}`} /><span className="mt-1 block truncate text-[10px] text-muted">{stage}</span></div>)}</div></div>
+      <div className="mt-5"><div className="flex items-center justify-between text-xs"><span className="text-muted">Relationship progress</span><b>{contact.highestStage}</b></div><div className="mt-2 grid grid-cols-7 gap-2">{STAGES.map((stage, index) => <div key={stage} className="min-w-0" title={`Handled by ${stageHandler(stage)}`}><div className={`h-1.5 rounded-full ${index <= Math.max(0, STAGES.indexOf(contact.highestStage)) ? 'bg-[#ff3d8b]' : 'bg-slate-200'}`} /><span className="mt-1 block truncate text-[10px] text-muted">{stage}</span><span className="mt-1 flex min-w-0 items-center gap-1 text-[10px] font-medium text-slate-700"><span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#ff3d8b]"/><span className="truncate">{stageHandler(stage)}</span></span></div>)}</div></div>
       <div className="mt-5 grid grid-cols-2 gap-4 text-sm md:grid-cols-4"><div><span className="text-muted">BD owner</span><br />{contact.bdOwner}</div><div><span className="text-muted">Last contact</span><br />{contact.lastContact || '—'}</div><div><span className="text-muted">Next follow-up</span><br />{contact.nextFollowUp || '—'}</div><div><span className="text-muted">Last discussion</span><br />{contact.lastDiscussionTopic || '—'}</div><div><span className="text-muted">Next action</span><br />{contact.nextAction || '—'}</div><div><span className="text-muted">Reports to</span><br />{contact.reportsTo || 'Top of branch'}</div><div><span className="text-muted">Direct reports</span><br />{directReports.length}</div></div>
       <div className="mt-4 flex flex-wrap gap-2"><Link className="btn" to={`/activities?contact=${contact.id}`}>Log activity</Link><Link className="btn-ghost" to="/meetings">Meetings</Link><Link className="btn-ghost" to="/requirements">Requirements</Link></div>
     </section>

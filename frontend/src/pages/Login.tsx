@@ -5,7 +5,7 @@ import { DEMO_USERS, type Role } from '../types';
 import { useApp } from '../store/AppContext';
 import { apiEnabled, apiRequest, apiTokenKey } from '../utils/api';
 
-type LoginResponse = { accessToken: string; mustChangePassword: boolean; user: { role: string; fullName: string } };
+type LoginResponse = { accessToken: string; mustChangePassword: boolean; user: { id:string; role: string; fullName: string } };
 const uiRole = (role: string): Role => role === 'BDLead' ? 'BD Lead' : role as Role;
 
 export default function Login() {
@@ -37,7 +37,7 @@ export default function Login() {
         sessionStorage.removeItem(apiTokenKey); setPassword(''); setNewPassword(''); setMessage('Password changed. Please sign in again.'); setMode('login');
       } else if (apiEnabled) {
         const response = await apiRequest<LoginResponse>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
-        sessionStorage.setItem(apiTokenKey, response.accessToken); sessionStorage.setItem('bdcrm-api-role', uiRole(response.user.role)); sessionStorage.setItem('bdcrm-api-name', response.user.fullName); setRole(uiRole(response.user.role));
+        sessionStorage.setItem(apiTokenKey, response.accessToken); sessionStorage.setItem('bdcrm-api-user-id', response.user.id); sessionStorage.setItem('bdcrm-api-role', uiRole(response.user.role)); sessionStorage.setItem('bdcrm-api-name', response.user.fullName); setRole(uiRole(response.user.role));
         if (!response.mustChangePassword) await refreshFromApi(uiRole(response.user.role));
         if (response.mustChangePassword) setMode('change'); else nav('/');
       } else {

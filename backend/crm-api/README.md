@@ -1,6 +1,6 @@
 # Deploy the CRM API for the demo
 
-This FastAPI service provides shared PostgreSQL data, password sign-in, role checks, audit history, imports, and CRM workflows. It does not call an AI model. The optional `backend/ai-service` is not needed.
+This FastAPI service provides shared PostgreSQL data, password sign-in, role checks, audit history, imports, and CRM workflows. Candidate matching can call the separate optional `backend/ai-service`; when that service is not configured, the frontend clearly shows its transparent demo scoring instead.
 
 ## Services
 
@@ -24,7 +24,11 @@ Set these in the API Vercel project for Production. Add Preview values separatel
 | `JWT_AUDIENCE` | `bd-crm-web` |
 | `FRONTEND_BASE_URL` | `https://bd-crm-demo.vercel.app` |
 | `ALLOWED_ORIGINS` | `https://bd-crm-demo.vercel.app` |
+| `AI_SERVICE_URL` | Private HTTPS URL of the deployed AI service; omit to use demo matching only |
+| `AI_SERVICE_SHARED_KEY` | Long random shared key, matching the AI service; server-side only |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | Email provider credentials; without these, password reset and scheduled emails cannot be delivered |
+
+The AI service has its own environment: `OPENAI_API_KEY`, `OPENAI_MODEL` (default `gpt-4o-mini`), and the same `AI_SERVICE_SHARED_KEY`. Deploy it as a separate private FastAPI service and allow the CRM API to reach it. Do not expose the AI service to the browser. Candidate matching sends role, skills, experience, and location only; it does not send names, contact details, resumes, or notes.
 
 Never put database passwords, JWT keys, bootstrap keys, cron secrets, or email credentials in frontend variables, source files, GitHub, or chat. Generate them locally and enter them directly in the provider's environment-variable settings.
 

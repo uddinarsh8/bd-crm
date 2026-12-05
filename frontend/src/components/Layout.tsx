@@ -1,18 +1,17 @@
 ﻿import { useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Activity, BarChart3, Bell, Building2, CalendarDays, CheckSquare, FileText, GitBranch, HelpCircle, History, LayoutDashboard, LogOut, Menu, Search, Settings2, Upload, Users, X, BriefcaseBusiness, Megaphone, Target, ClipboardList, Sparkles } from 'lucide-react';
+import { Activity, BarChart3, Bell, Building2, HelpCircle, History, LayoutDashboard, LogOut, Menu, Megaphone, Search, Settings2, Upload, Users, X } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 
 const GROUPS = [
-  { label: 'WORKSPACE', items: [['/', 'Dashboard', LayoutDashboard], ['/accounts', 'Accounts', Building2], ['/contacts', 'Contacts', Users]] },
-  { label: 'ACTIVITY', items: [['/activities', 'Activities', Activity], ['/follow-ups', 'Follow-ups', CheckSquare], ['/meetings', 'Meetings', CalendarDays]] },
-  { label: 'GROWTH', items: [['/requirements', 'Requirements', FileText], ['/pipeline', 'Pipeline', GitBranch], ['/deals', 'Deals', BriefcaseBusiness], ['/reports', 'Reports', BarChart3]] },
-  { label: 'GO-TO-MARKET', items: [['/outreach', 'Outreach', Target], ['/ai-delivery', 'AI Delivery', Sparkles], ['/marketing', 'Marketing', Megaphone], ['/weekly-plan', 'Weekly Plan', ClipboardList]] },
+  { label: 'WORKSPACE', items: [['/', 'Dashboard', LayoutDashboard], ['/clients', 'Clients', Building2], ['/candidates', 'Candidates', Users]] },
+  { label: 'ACTIVITY & ENGAGEMENT', items: [['/activities', 'Activities & Engagement', Activity]] },
+  { label: 'GROWTH', items: [['/reports', 'Reports', BarChart3], ['/marketing', 'Marketing', Megaphone]] },
   { label: 'TOOLS', items: [['/import', 'Data Import', Upload], ['/audit', 'Audit History', History], ['/admin', 'Administration', Settings2]] },
 ] as const;
 
 const TITLES: Record<string, string> = {
-  '/': 'Dashboard', '/accounts': 'Accounts', '/contacts': 'Contacts', '/activities': 'Activities',
+  '/': 'Dashboard', '/clients': 'Clients', '/candidates': 'Candidates', '/accounts': 'Accounts', '/contacts': 'Contacts', '/activities': 'Activities & Engagement',
   '/follow-ups': 'Follow-ups', '/meetings': 'Meetings', '/requirements': 'Requirements',
   '/pipeline': 'Pipeline', '/deals': 'Deals', '/outreach': 'Outreach', '/ai-delivery': 'AI Delivery', '/marketing': 'Marketing', '/weekly-plan': 'Weekly Plan', '/reports': 'Reports', '/import': 'Data Import', '/audit': 'Audit History', '/admin': 'Administration',
 };
@@ -34,7 +33,14 @@ export default function Layout() {
   const searchContacts = searchTerm && role !== 'Marketing' ? contacts.filter(contact => (role !== 'User' || contact.bdOwner === userName) && `${contact.fullName} ${contact.account} ${contact.designation} ${contact.vertical}`.toLowerCase().includes(searchTerm)).slice(0, 5) : [];
   const searchAccounts = searchTerm && role !== 'Marketing' ? accounts.filter(account => account.name.toLowerCase().includes(searchTerm)).slice(0, 3) : [];
   const searchRequirements = searchTerm && role !== 'Marketing' ? requirements.filter(requirement => (role !== 'User' || requirement.bdOwner === userName) && `${requirement.reqCode} ${requirement.roleTitle} ${requirement.raisedBy}`.toLowerCase().includes(searchTerm)).slice(0, 3) : [];
-  const visibleGroups = GROUPS.map(group => ({ ...group, items: group.items.filter(([path]) => ((path !== '/audit' && path !== '/admin') || canAdmin) && (role !== 'Marketing' || path === '/' || path === '/marketing') && (path !== '/marketing' || role !== 'User')) })).filter(group => group.items.length > 0);
+  const visibleGroups = GROUPS.map(group => ({
+    ...group,
+    items: group.items.filter(([path]) =>
+      ((path !== '/audit' && path !== '/admin') || canAdmin) &&
+      (path !== '/marketing' || ['Administrator', 'BD Lead', 'Marketing', 'Leader'].includes(role)) &&
+      (role !== 'Marketing' || path === '/' || path === '/marketing')
+    ),
+  })).filter(group => group.items.length > 0);
 
   return <div className="app-shell min-h-screen">
     <aside className={`sidebar fixed inset-y-0 left-0 z-20 flex flex-col text-slate-200 ${menuOpen ? 'sidebar-open' : ''}`}>
@@ -50,7 +56,7 @@ export default function Layout() {
           {group.items.map(([path, label, Icon]) =>
             <NavLink end={path === '/'} key={path} to={path} onClick={() => setMenuOpen(false)} className={({ isActive }) => `nav-link ${isActive ? 'is-active' : ''}`}>
               <Icon size={17} strokeWidth={1.8} /><span>{label}</span>
-              {path === '/follow-ups' && overdueCount > 0 && <span className="nav-count">{overdueCount}</span>}
+              {path === '/activities' && overdueCount > 0 && <span className="nav-count">{overdueCount}</span>}
             </NavLink>)
           }
         </section>)}
