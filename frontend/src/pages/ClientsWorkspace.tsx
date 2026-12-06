@@ -1,11 +1,12 @@
 import { useSearchParams } from 'react-router-dom';
-import { Building2, UsersRound, ClipboardList, GitBranch, BriefcaseBusiness, Target, Sparkles, UserRoundSearch } from 'lucide-react';
+import { Building2, UsersRound, ClipboardList, GitBranch, BriefcaseBusiness, Target, Sparkles, UserRoundSearch, Upload } from 'lucide-react';
 import AccountsPage from './AccountsPage';
 import Contacts from './Contacts';
 import RequirementsPage from './RequirementsPage';
 import { Pipeline } from './SimplePages';
 import GrowthWorkspace from './GrowthWorkspace';
 import CandidatesWorkspace from './CandidatesWorkspace';
+import ImportPage from './ImportPage';
 import type { BusinessFlow } from '../utils/businessFlow';
 import BusinessFlowSwitch from '../components/BusinessFlowSwitch';
 
@@ -15,6 +16,7 @@ const sharedViews = [
   { key: 'requirements', label: 'Requirements', icon: ClipboardList },
   { key: 'candidates', label: 'Candidates', icon: UserRoundSearch },
   { key: 'pipeline', label: 'Pipeline', icon: GitBranch },
+  { key: 'import', label: 'Data Import', icon: Upload },
 ] as const;
 
 export default function ClientsWorkspace() {
@@ -44,6 +46,6 @@ export default function ClientsWorkspace() {
       </nav>
     </section>
     {flow === 'solutions' && <section className="card border-l-4 border-l-pink-500 bg-gradient-to-r from-pink-50/70 to-white p-4"><p className="text-sm text-slate-700"><b>Tech solutions:</b> the same accounts and stakeholders, with solution requirements and deals tracked separately from recruitment.</p></section>}
-    {selected === 'accounts' ? <AccountsPage flow={flow}/> : selected === 'stakeholders' ? <Contacts flow={flow}/> : selected === 'requirements' ? <RequirementsPage flow={flow} onFlowChange={changeRequirementFlow}/> : selected === 'candidates' && flow === 'recruitment' ? <CandidatesWorkspace/> : selected === 'pipeline' ? <Pipeline/> : <GrowthWorkspace embeddedTab={({deals:'Deals',outreach:'Outreach','ai-delivery':'AI delivery',marketing:'Marketing','weekly-plan':'Weekly plan'} as const)[selected as 'deals'|'outreach'|'ai-delivery'|'marketing'|'weekly-plan'] ?? 'Deals'} embeddedTitle="Tech solutions" />}
+    {selected === 'accounts' ? <AccountsPage flow={flow}/> : selected === 'stakeholders' ? <Contacts flow={flow}/> : selected === 'requirements' ? <RequirementsPage flow={flow} onFlowChange={changeRequirementFlow}/> : selected === 'candidates' && flow === 'recruitment' ? <CandidatesWorkspace/> : selected === 'pipeline' ? <Pipeline/> : selected === 'import' ? <ImportPage flow={flow}/> : <GrowthWorkspace embeddedTab={({deals:'Deals',outreach:'Outreach','ai-delivery':'AI delivery',marketing:'Marketing','weekly-plan':'Weekly plan'} as const)[selected as 'deals'|'outreach'|'ai-delivery'|'marketing'|'weekly-plan'] ?? 'Deals'} embeddedTitle="Tech solutions" />}
   </div>;
 }

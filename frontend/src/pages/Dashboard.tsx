@@ -1,6 +1,6 @@
 import { Link, useSearchParams } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { ArrowRight, ArrowUpRight, CalendarDays, Check, Clock3, Flame, Plus, UserRound, UsersRound } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, CalendarDays, Check, Clock3, Flame, IndianRupee, Linkedin, Mail, Phone, Plus, UserRound, UsersRound } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import type { Contact } from '../types';
 import BusinessFlowSwitch from '../components/BusinessFlowSwitch';
@@ -9,16 +9,16 @@ import { apiEnabled, apiRequest } from '../utils/api';
 
 type DashboardDeal = { account: string; status: string; value?: number; estimatedValue?: number };
 
-function Metric({ label, value, note, icon: Icon, tone, to }: { label: string; value: number; note: string; icon: typeof UsersRound; tone: string; to: string }) {
+function Metric({ label, value, note, icon: Icon, tone, to, loading = false }: { label: string; value: number; note: string; icon: typeof UsersRound; tone: string; to: string; loading?: boolean }) {
   return <Link to={to} className="metric-card group">
     <div className={`metric-icon ${tone}`}><Icon size={18} strokeWidth={1.9} /></div>
-    <div className="metric-copy"><span>{label}</span><b>{value}</b><small>{note}</small></div>
+    <div className="metric-copy"><span>{label}</span><b>{loading ? <span className="skeleton-shimmer dashboard-number-skeleton" aria-label="Loading" /> : value}</b><small>{note}</small></div>
     <ArrowUpRight className="metric-arrow" size={16} />
   </Link>;
 }
 
 export default function Dashboard() {
-  const { role, userName, contacts, tasks, requirements, activities, recentContactIds, accounts } = useApp();
+  const { role, userName, contacts, tasks, requirements, activities, recentContactIds, accounts, dataLoading } = useApp();
   const [params, setParams] = useSearchParams();
   const flow: BusinessFlow = params.get('flow') === 'solutions' ? 'solutions' : 'recruitment';
   const solutionAccounts = techSolutionAccountNames(accounts, requirements);
@@ -51,6 +51,14 @@ export default function Dashboard() {
   const dateLabel = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date());
   const localHour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
   const greeting = localHour < 12 ? 'Good morning' : localHour < 17 ? 'Good afternoon' : 'Good evening';
+  const taskIcon = (title: string) => {
+    const value = title.toLowerCase();
+    if (value.includes('linkedin')) return Linkedin;
+    if (value.includes('email') || value.includes('mail')) return Mail;
+    if (value.includes('meeting')) return CalendarDays;
+    if (value.includes('call')) return Phone;
+    return Clock3;
+  };
 
   return <div className="dashboard-page">
     <div className="dashboard-heading">
@@ -72,24 +80,24 @@ export default function Dashboard() {
     <div className="section-heading"><div><h2>Relationship pulse</h2><p>Current portfolio snapshot</p></div><Link to={`/reports?flow=${flow}`} className="text-link">View reports <ArrowRight size={15} /></Link></div>
     <section key={flow} className="metric-grid workstream-panel-enter">
       {leader ? <>
-        <Metric label="Accounts" value={accounts.filter(account => accountMatchesFlow(account.name, flow, solutionAccounts, requirements)).length} note="Across this workstream" icon={UsersRound} tone="tone-blue" to={`/clients?flow=${flow}&view=accounts`} />
-        <Metric label="Contacts mapped" value={visibleContacts.length} note="Known stakeholders" icon={UserRound} tone="tone-violet" to={`/clients?flow=${flow}&view=stakeholders`} />
-        <Metric label={flow === 'solutions' ? 'Solution requirements' : 'Open requirements'} value={visibleRequirements.filter(r => !r.status.startsWith('Closed')).length} note="Active opportunities" icon={Check} tone="tone-green" to={`/clients?flow=${flow}&view=requirements`} />
-        <Metric label="Quiet relationships" value={visibleContacts.filter(c => !c.lastContact || c.lastContact < new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)).length} note="30+ days without contact" icon={Clock3} tone="tone-amber" to={`/reports?flow=${flow}`} />
+        <Metric label="Accounts" value={accounts.filter(account => accountMatchesFlow(account.name, flow, solutionAccounts, requirements)).length} note="Across this workstream" icon={UsersRound} tone="tone-blue" to={`/clients?flow=${flow}&view=accounts`} loading={dataLoading} />
+        <Metric label="Contacts mapped" value={visibleContacts.length} note="Known stakeholders" icon={UserRound} tone="tone-violet" to={`/clients?flow=${flow}&view=stakeholders`} loading={dataLoading} />
+        <Metric label={flow === 'solutions' ? 'Solution requirements' : 'Open requirements'} value={visibleRequirements.filter(r => !r.status.startsWith('Closed')).length} note="Active opportunities" icon={Check} tone="tone-green" to={`/clients?flow=${flow}&view=requirements`} loading={dataLoading} />
+        <Metric label="Quiet relationships" value={visibleContacts.filter(c => !c.lastContact || c.lastContact < new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)).length} note="30+ days without contact" icon={Clock3} tone="tone-amber" to={`/reports?flow=${flow}`} loading={dataLoading} />
       </> : <>
-        <Metric label={flow === 'solutions' ? 'My solution stakeholders' : 'My contacts'} value={visibleContacts.length} note="In your portfolio" icon={UsersRound} tone="tone-blue" to={`/clients?flow=${flow}&view=stakeholders`} />
-        <Metric label="Hot relationships" value={hot} note="Ready for a next step" icon={Flame} tone="tone-rose" to={`/clients?flow=${flow}&view=stakeholders`} />
-        <Metric label="Warm relationships" value={warm} note="Keep the conversation going" icon={UserRound} tone="tone-amber" to={`/clients?flow=${flow}&view=stakeholders`} />
-        <Metric label="Overdue follow-ups" value={overdue} note="Needs your attention" icon={Clock3} tone="tone-violet" to="/follow-ups" />
+        <Metric label={flow === 'solutions' ? 'My solution stakeholders' : 'My contacts'} value={visibleContacts.length} note="In your portfolio" icon={UsersRound} tone="tone-blue" to={`/clients?flow=${flow}&view=stakeholders`} loading={dataLoading} />
+        <Metric label="Hot relationships" value={hot} note="Ready for a next step" icon={Flame} tone="tone-rose" to={`/clients?flow=${flow}&view=stakeholders`} loading={dataLoading} />
+        <Metric label="Warm relationships" value={warm} note="Keep the conversation going" icon={UserRound} tone="tone-amber" to={`/clients?flow=${flow}&view=stakeholders`} loading={dataLoading} />
+        <Metric label="Overdue follow-ups" value={overdue} note="Needs your attention" icon={Clock3} tone="tone-violet" to="/follow-ups" loading={dataLoading} />
       </>}
     </section>
-    {flow === 'recruitment' ? <section className="card mb-5 flex flex-wrap items-center justify-between gap-4 border-l-4 border-l-[#ff3d8b] p-4 sm:p-5 workstream-panel-enter" aria-label="Company Revenue"><div><div className="eyebrow">CURRENT FINANCIAL YEAR</div><h2 className="mt-1 text-lg font-bold">Company Revenue</h2><p className="text-sm text-muted">Calculated from staffing positions marked Joined. Business and technical requirements do not add revenue.</p></div><b className="text-2xl font-bold text-[#0f1b3d]">{new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(companyRevenue)}</b></section> : <section className="card mb-5 flex flex-wrap items-center justify-between gap-4 border-l-4 border-l-[#ff3d8b] p-4 sm:p-5 workstream-panel-enter" aria-label="Tech solutions pipeline"><div><div className="eyebrow">OPEN OPPORTUNITIES</div><h2 className="mt-1 text-lg font-bold">Tech solutions pipeline</h2><p className="text-sm text-muted">Estimated value across open solution deals.</p></div><div className="text-right"><b className="block text-2xl font-bold text-[#0f1b3d]">{new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(solutionPipelineValue)}</b><small className="text-muted">{openSolutionDeals.length} open {openSolutionDeals.length === 1 ? 'deal' : 'deals'}</small></div></section>}
+    {flow === 'recruitment' ? <section className="card mb-5 flex flex-wrap items-center justify-between gap-4 border-l-4 border-l-[#ff3d8b] p-4 sm:p-5 workstream-panel-enter" aria-label="Company Revenue"><div><div className="eyebrow">CURRENT FINANCIAL YEAR</div><h2 className="mt-1 text-lg font-bold">Company Revenue</h2><p className="text-sm text-muted">Calculated from staffing positions marked Joined. Business and technical requirements do not add revenue.</p></div><div className="company-revenue-value"><span className="metric-icon tone-rose"><IndianRupee size={16} strokeWidth={1.9}/></span><b className="text-2xl font-bold text-[#0f1b3d]">{dataLoading ? <span className="skeleton-shimmer revenue-value-skeleton" aria-label="Loading"/> : new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(companyRevenue)}</b></div></section> : <section className="card mb-5 flex flex-wrap items-center justify-between gap-4 border-l-4 border-l-[#ff3d8b] p-4 sm:p-5 workstream-panel-enter" aria-label="Tech solutions pipeline"><div><div className="eyebrow">OPEN OPPORTUNITIES</div><h2 className="mt-1 text-lg font-bold">Tech solutions pipeline</h2><p className="text-sm text-muted">Estimated value across open solution deals.</p></div><div className="text-right"><b className="block text-2xl font-bold text-[#0f1b3d]">{dataLoading ? <span className="skeleton-shimmer revenue-value-skeleton" aria-label="Loading"/> : new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(solutionPipelineValue)}</b><small className="text-muted">{dataLoading ? <span className="skeleton-shimmer revenue-note-skeleton" aria-label="Loading"/> : <>{openSolutionDeals.length} open {openSolutionDeals.length === 1 ? 'deal' : 'deals'}</>}</small></div></section>}
 
     <div className="dashboard-columns">
       {!leader && <section className="panel-card">
         <div className="panel-heading"><div><div className="panel-kicker">KEEP THINGS MOVING</div><h2>Next up</h2></div><Link className="panel-link" to="/follow-ups">All follow-ups <ArrowRight size={14}/></Link></div>
-        <div className="followup-list">{visibleTasks.slice(0, 4).map((t, i) => <Link key={t.id} to="/follow-ups" className="followup-row">
-          <div className={`followup-marker ${t.status === 'Overdue' ? 'marker-overdue' : ''}`}>{t.status === 'Overdue' ? <Clock3 size={15}/> : <span>{String(i + 1).padStart(2, '0')}</span>}</div>
+        <div className="followup-list">{dataLoading ? Array.from({length: 4}, (_, index) => <div className="dashboard-row-skeleton" key={index}><span className="skeleton-shimmer"/><span className="skeleton-shimmer"/><span className="skeleton-shimmer"/></div>) : visibleTasks.slice(0, 4).map((t, i) => <Link key={t.id} to="/follow-ups" className="followup-row">
+          <div className="followup-marker followup-type-icon"><span className="followup-type-chip"><>{(() => { const Icon = taskIcon(t.title); return <Icon size={16}/>; })()}</></span></div>
           <div className="followup-main"><b>{t.title}</b><span>{contacts.find(c => c.id === t.contactId)?.fullName || 'Contact'}  /  {t.owner}</span></div>
           <div className={`followup-date ${t.status === 'Overdue' ? 'date-overdue' : ''}`}>{t.status === 'Overdue' ? 'Overdue' : t.dueDate.slice(5)}</div>
         </Link>)}</div>
@@ -98,7 +106,7 @@ export default function Dashboard() {
 
       <section className="panel-card activity-panel">
         <div className="panel-heading"><div><div className="panel-kicker">RECENT CONVERSATIONS</div><h2>Activity</h2></div><Link className="panel-link" to="/activities">View all <ArrowRight size={14}/></Link></div>
-        <div className="activity-list">{visibleActivities.slice(0, 4).map((a, i) => <div className="activity-row" key={a.id}>
+        <div className="activity-list">{dataLoading ? Array.from({length: 4}, (_, index) => <div className="dashboard-row-skeleton" key={index}><span className="skeleton-shimmer"/><span className="skeleton-shimmer"/><span className="skeleton-shimmer"/></div>) : visibleActivities.slice(0, 4).map((a, i) => <div className="activity-row" key={a.id}>
           <div className={`activity-dot activity-dot-${i % 3}`}><span /></div><div className="activity-main"><div><b>{a.type.replace(' (formal)', '').replace(' (informal)', '')}</b>{a.meetingLevel && <span className="level-chip">{a.meetingLevel}</span>}<time>{a.date.slice(5)}</time></div><p>{a.summary}</p><small>{a.loggedBy}</small></div>
         </div>)}</div>
         <Link className="panel-bottom-link" to="/activities">See activity timeline <ArrowRight size={15}/></Link>

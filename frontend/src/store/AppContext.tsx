@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Account, Activity, AuditEntry, Contact, DemoUserRecord, PositionRecord, Requirement, Role, TaskItem } from '../types';
 import * as seed from '../data/seed';
 import { DEMO_USERS, INTERACTION_TYPES, LOCATIONS, OUTCOMES, RELATIONSHIP_STATUSES, REQ_STATUSES } from '../types';
@@ -29,6 +29,7 @@ interface Ctx {
   canAdmin: boolean;
   readOnly: boolean;
   apiMode: boolean;
+  dataLoading: boolean;
   refreshFromApi: (forRole?: Role) => Promise<void>;
   lookups: Record<string, string[]>;
   recentContactIds: string[];
@@ -93,8 +94,21 @@ function useSavedState<T>(key: string, initialValue: T) {
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [role, setRole] = useState<Role>(() => (sessionStorage.getItem(apiEnabled ? 'bdcrm-api-role' : 'bdcrm-demo-role') as Role | null) || 'User');
   const [notice, setNotice] = useState<{ id: number; message: string; tone: 'success' | 'error' | 'info' } | null>(null);
+  const [noticeLeaving, setNoticeLeaving] = useState(false);
+  const [dataLoading, setDataLoading] = useState(() => Boolean(apiEnabled && sessionStorage.getItem(apiTokenKey)));
+  const hasLoadedApiData = useRef(false);
   const notify = (message: string, tone: 'success' | 'error' | 'info' = 'success') => {
-    const id = Date.now(); setNotice({ id, message, tone }); window.setTimeout(() => setNotice(current => current?.id === id ? null : current), 3600);
+    const id = Date.now(); setNoticeLeaving(false); setNotice({ id, message, tone });
+    window.setTimeout(() => {
+      setNoticeLeaving(true);
+      window.setTimeout(() => setNotice(current => current?.id === id ? null : current), 200);
+    }, 3400);
+  };
+  const dismissNotice = () => {
+    const id = notice?.id;
+    if (!id) return;
+    setNoticeLeaving(true);
+    window.setTimeout(() => setNotice(current => current?.id === id ? null : current), 200);
   };
   const [accounts, setAccounts] = useSavedState<Account[]>('accounts', apiEnabled ? [] : seed.accounts);
   const [users, setUsers] = useSavedState<DemoUserRecord[]>('users', apiEnabled ? [] : DEMO_USERS.map((user, index) => ({ ...user, id: `usr-${index + 1}`, isActive: true })));
@@ -108,12 +122,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshFromApi = async (forRole: Role = role) => {
     if (!apiEnabled || !sessionStorage.getItem(apiTokenKey)) return;
+    const firstLoad = !hasLoadedApiData.current;
+    if (firstLoad) setDataLoading(true);
+    try {
     // Marketing accounts only have access to the marketing workspace endpoints.
     // Login calls this before React has rendered the updated role, so accept the
     // authenticated role explicitly and avoid forbidden CRM list requests.
     if (forRole === 'Marketing') {
       setAccounts([]); setContacts([]); setActivities([]); setTasks([]); setRequirements([]);
       setUsers([]); setRecentContactIds([]); setLookups(DEFAULT_LOOKUPS);
+      hasLoadedApiData.current = true;
       return;
     }
     const [apiAccounts, apiContacts, apiActivities, apiTasks, apiRequirements, apiLookups, apiRecentContacts] = await Promise.all([
@@ -147,6 +165,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (forRole === 'Administrator' || forRole === 'BD Lead') {
       const owners = await apiRequest<Array<Record<string, unknown>>>('/api/contacts/owners');
       setUsers(owners.map(owner => ({ id: String(owner.id), email: String(owner.email), name: String(owner.fullName), role: (owner.role === 'BDLead' ? 'BD Lead' : String(owner.role)) as Role, isActive: Boolean(owner.isActive) })));
+    }
+    hasLoadedApiData.current = true;
+    } finally {
+      if (firstLoad) setDataLoading(false);
     }
   };
 
@@ -185,8 +207,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     role, setRole, userName: apiEnabled ? sessionStorage.getItem('bdcrm-api-name') || NAMES[role] : sessionStorage.getItem('bdcrm-demo-name') || NAMES[role], notify, accounts, setAccounts, users, setUsers,
     contacts, setContacts, activities, setActivities, tasks, setTasks,
     requirements, setRequirements, auditEntries, setAuditEntries, addAudit, resetDemo,
-    canEdit: role !== 'Leader' && role !== 'Marketing', canAdmin: role === 'Administrator', readOnly: role === 'Leader' || role === 'Marketing', apiMode: apiEnabled, refreshFromApi, lookups, recentContactIds, setRecentContactIds,
-  }), [role, accounts, users, contacts, activities, tasks, requirements, auditEntries, lookups, recentContactIds]);
+    canEdit: role !== 'Leader' && role !== 'Marketing', canAdmin: role === 'Administrator', readOnly: role === 'Leader' || role === 'Marketing', apiMode: apiEnabled, dataLoading, refreshFromApi, lookups, recentContactIds, setRecentContactIds,
+  }), [role, accounts, users, contacts, activities, tasks, requirements, auditEntries, lookups, recentContactIds, dataLoading]);
 
-  return <AppCtx.Provider value={value}>{children}{notice && <div className={`app-toast toast-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}><span>{notice.message}</span><button aria-label="Dismiss notification" onClick={() => setNotice(null)}>×</button></div>}</AppCtx.Provider>;
+  return <AppCtx.Provider value={value}>{children}{notice && <div className={`app-toast toast-${notice.tone} ${noticeLeaving ? 'toast-leaving' : ''}`} role={notice.tone === 'error' ? 'alert' : 'status'}><span>{notice.message}</span><button aria-label="Dismiss notification" onClick={dismissNotice}>×</button></div>}</AppCtx.Provider>;
 }

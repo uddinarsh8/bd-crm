@@ -6,6 +6,7 @@ import { useApp } from '../store/AppContext';
 import { LOCATIONS, RELATIONSHIP_STATUSES } from '../types';
 import type { Contact, RelationshipStatus } from '../types';
 import { apiEnabled, apiRequest } from '../utils/api';
+import { accountMatchesFlow, techSolutionAccountNames, type BusinessFlow } from '../utils/businessFlow';
 
 interface ImportRow { [key: string]: string | undefined; __row: string; __kind: 'New' | 'Updated' | 'Rejected'; __error?: string }
 const templateColumns = ['Stakeholder ID', 'Account', 'Full Name', 'Designation', 'Vertical / Practice', 'Location', 'Email', 'Phone', 'Relationship Status', 'BD Owner', 'Reports To', 'Route via Vendor Management'];
@@ -18,8 +19,10 @@ function normaliseDate(value: string | undefined) {
   return Number.isNaN(parsed.getTime()) ? new Date().toISOString().slice(0, 10) : parsed.toISOString().slice(0, 10);
 }
 
-export default function ImportPage() {
-  const { contacts, setContacts, accounts, canEdit, role, userName, addAudit, refreshFromApi, lookups, notify } = useApp();
+export default function ImportPage({ flow }: { flow?: BusinessFlow } = {}) {
+  const { contacts, setContacts, accounts, requirements, canEdit, role, userName, addAudit, refreshFromApi, lookups, notify } = useApp();
+  const solutionAccounts = techSolutionAccountNames(accounts, requirements);
+  const importAccounts = flow ? accounts.filter(account => accountMatchesFlow(account.name, flow, solutionAccounts, requirements)) : accounts;
   const [file, setFile] = useState<File | null>(null);
   const [rows, setRows] = useState<ImportRow[]>([]);
   const [error, setError] = useState('');
@@ -58,7 +61,7 @@ export default function ImportPage() {
       const checked = records.map((record, index): ImportRow => {
         const issues: string[] = [];
         const missing = required.filter(field => !record[field]?.trim()); if (missing.length) issues.push(`Missing: ${missing.join(', ')}`);
-        if (!accounts.some(account => account.name.toLowerCase() === (record.Account || '').toLowerCase())) issues.push('Unknown account');
+        if (!importAccounts.some(account => account.name.toLowerCase() === (record.Account || '').toLowerCase())) issues.push(flow ? `Account is not in the ${flow === 'solutions' ? 'Tech solutions' : 'Recruitment'} workspace` : 'Unknown account');
         if (record['Relationship Status'] && !statuses.includes(record['Relationship Status'])) issues.push('Unknown relationship status');
         if (record.Location && !locations.includes(record.Location)) issues.push('Unknown location');
         if (record['Route via Vendor Management'] && !['Yes', 'No'].includes(record['Route via Vendor Management'])) issues.push('Vendor route must be Yes or No');
@@ -124,7 +127,7 @@ export default function ImportPage() {
     const link = document.createElement('a'); link.href = url; link.download = 'bd-crm-rejected-rows.xlsx'; link.click(); URL.revokeObjectURL(url);
   }
 
-  return <div className="import-page"><div className="import-heading"><div><div className="import-eyebrow">DATA MANAGEMENT</div><h1>Bring your data into BD CRM</h1><p>Upload a contact file, review row results, and confirm valid records.</p></div><div className="import-promise"><ShieldCheck size={17} /><span><b>You stay in control</b><small>Review before confirming</small></span></div></div>
+  return <div className="import-page"><div className="import-heading"><div><div className="import-eyebrow">{flow ? `${flow === 'solutions' ? 'TECH SOLUTIONS' : 'RECRUITMENT'} · CLIENT DATA` : 'DATA MANAGEMENT'}</div><h1>Bring your data into BD CRM</h1><p>{flow ? `Upload stakeholder contacts linked to ${flow === 'solutions' ? 'Tech solutions' : 'Recruitment'} accounts, review row results, and confirm valid records.` : 'Upload a contact file, review row results, and confirm valid records.'}</p></div><div className="import-promise"><ShieldCheck size={17} /><span><b>You stay in control</b><small>Review before confirming</small></span></div></div>
     <div className="import-layout"><section className="import-main-card"><div className="import-section-heading"><div className="import-step-tag">01</div><div><h2>Upload a contact file</h2><p>Use the template columns. Matching uses Stakeholder ID first, then email.</p></div></div>
       <label htmlFor="contact-import-file" className={`import-dropzone ${file ? 'has-file' : ''}`} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); choose(event.dataTransfer.files?.[0]); }}><span className="upload-icon"><Upload size={20} /></span><b>{file?.name || 'Drop your file here, or browse'}</b><span>{file ? `${(file.size / 1024).toFixed(1)} KB · Ready to review` : 'Select an Excel or CSV file from your computer'}</span><span className="browse-file">{file ? 'Choose another file' : 'Browse files'}</span><input id="contact-import-file" type="file" accept=".xlsx,.csv" onChange={event => choose(event.target.files?.[0])} /></label>
       {error && <div className="import-error"><CircleAlert size={15} />{error}</div>}

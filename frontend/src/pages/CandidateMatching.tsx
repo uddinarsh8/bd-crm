@@ -176,7 +176,7 @@ function DetailDialog({ title, children, onClose }: { title: string; children: R
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [onClose]);
-  return <div className="fixed inset-0 z-[80] grid place-items-center bg-[#0f1b3d]/50 p-4 backdrop-blur-sm" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}><section className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl" role="dialog" aria-modal="true" aria-label={title}><div className="mb-4 flex items-center justify-between gap-3 border-b border-slate-100 pb-3"><h3 className="text-lg font-bold text-slate-900">{title}</h3><button type="button" className="btn-ghost p-2" aria-label="Close details" onClick={onClose}><X size={17}/></button></div>{children}</section></div>;
+  return <div className="modal-backdrop fixed inset-0 z-[80] grid place-items-center bg-[#0f1b3d]/50 p-4 backdrop-blur-sm" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}><section className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl" role="dialog" aria-modal="true" aria-label={title}><div className="mb-4 flex items-center justify-between gap-3 border-b border-slate-100 pb-3"><h3 className="text-lg font-bold text-slate-900">{title}</h3><button type="button" className="btn-ghost p-2" aria-label="Close details" onClick={onClose}><X size={17}/></button></div>{children}</section></div>;
 }
 
 function DetailGrid({ items }: { items: Array<[string, string | undefined]> }) {

@@ -1,6 +1,7 @@
 import { FancySelect } from '../components/FancySelect';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Inbox } from 'lucide-react';
 import { PageTitle } from '../components/ui';
 import { useApp } from '../store/AppContext';
 import type { EngagementType, PositionRecord, PositionStatus, Requirement } from '../types';
@@ -47,6 +48,7 @@ export default function RequirementsPage({ flow = 'recruitment', onFlowChange }:
   const [activeFlow, setActiveFlow] = useState<'Staffing' | 'Tech solutions'>(flow === 'solutions' ? 'Tech solutions' : 'Staffing');
   useEffect(() => setActiveFlow(flow === 'solutions' ? 'Tech solutions' : 'Staffing'), [flow]);
   const [expanded, setExpanded] = useState('');
+  const [movingRequirementId, setMovingRequirementId] = useState('');
   const [positionDrafts, setPositionDrafts] = useState<Record<string, PositionRecord>>({});
   const [requirementDrafts, setRequirementDrafts] = useState<Record<string, Requirement>>({});
   const [marginTouched, setMarginTouched] = useState(false);
@@ -112,12 +114,14 @@ export default function RequirementsPage({ flow = 'recruitment', onFlowChange }:
   async function changeRequirementStatus(requirement: Requirement, status: string) {
     if (status === requirement.status) return;
     if (apiEnabled) {
-      try { await apiRequest(`/api/requirements/${requirement.id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }); await refreshFromApi(); notify('Requirement stage updated.'); }
+      try { await apiRequest(`/api/requirements/${requirement.id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }); await refreshFromApi(); setMovingRequirementId(requirement.id); window.setTimeout(() => setMovingRequirementId(current => current === requirement.id ? '' : current), 220); notify('Requirement stage updated.'); }
       catch (error) { window.alert(error instanceof Error ? error.message : 'Requirement status could not be saved.'); }
       return;
     }
     const nextStatus = status === 'On Hold' ? 'On Hold' : deriveRequirementStatus(requirement.positionsData || []);
     setRequirements(current => current.map(item => item.id === requirement.id ? { ...item, status: nextStatus } : item));
+    setMovingRequirementId(requirement.id);
+    window.setTimeout(() => setMovingRequirementId(current => current === requirement.id ? '' : current), 220);
     addAudit({ action: 'Requirement status change', entityType: 'Requirement', recordId: requirement.reqCode, previousValue: requirement.status, newValue: nextStatus });
     notify('Requirement stage updated.');
   }
@@ -177,6 +181,10 @@ export default function RequirementsPage({ flow = 'recruitment', onFlowChange }:
     const allDropped = joined === 0 && positionsData.every(position => position.status === 'Cancelled');
     const status = requirement.status === 'On Hold' ? 'On Hold' : allFilled ? 'Closed Won' : allDropped ? 'Closed Lost' : joined > 0 ? 'Partially Filled' : deriveRequirementStatus(positionsData);
     setRequirements(current => current.map(item => item.id === requirement.id ? { ...item, positionsData, status } : item));
+    if (status !== requirement.status) {
+      setMovingRequirementId(requirement.id);
+      window.setTimeout(() => setMovingRequirementId(current => current === requirement.id ? '' : current), 220);
+    }
     setPositionDrafts(previous => { const next = { ...previous }; delete next[positionsData[index].id]; return next; });
     addAudit({ action: changes.status === 'Dropped' ? 'Candidate dropped; position reopened' : 'Position fulfilment updated', entityType: 'Requirement', recordId: requirement.reqCode, previousValue: JSON.stringify(before), newValue: JSON.stringify(positionsData[index]) });
     notify('Position details saved.');
@@ -235,7 +243,7 @@ export default function RequirementsPage({ flow = 'recruitment', onFlowChange }:
       const items = visibleRequirements.filter(requirement => requirement.status === status);
       return <section className="requirement-column" key={status}><div className="requirement-column-head"><span>{status}</span><b>{items.length}</b></div><div className="requirement-cards">{items.map(requirement => {
         const summary = totals(requirement);
-        return <article className="requirement-card" key={requirement.id}>
+        return <article className={`requirement-card ${movingRequirementId === requirement.id ? 'stage-moved' : ''}`} key={requirement.id}>
           <button className="w-full text-left" onClick={() => setExpanded(expanded === requirement.id ? '' : requirement.id)}><div className="requirement-card-code">{requirement.reqCode}<span>{requirement.requirementType||'Staffing'} · {requirement.positions} positions</span></div><h3>{requirement.roleTitle}</h3><p>{requirement.account} <i /> {requirement.workLocation}</p><div className="requirement-raised">Raised by <b>{requirement.raisedBy}</b></div><div className="mt-2 text-xs text-muted">{requirement.engagementType || requirement.requirementType || 'Staffing'} · Potential {money(summary.potential)} · Joined {summary.joined}/{requirement.positions}</div></button>
           {canApproveStatus && <FancySelect aria-label={`Put ${requirement.reqCode} on hold or resume`} className="input requirement-status mt-2" value={requirement.status === 'On Hold' ? 'On Hold' : 'Resume'} onChange={event => changeRequirementStatus(requirement, event.target.value)}><option value="Resume">{requirement.status === 'On Hold' ? 'Resume to derived stage' : `Stage: ${requirement.status} (from positions)`}</option>{requirement.status !== 'On Hold' && <option value="On Hold">Put on hold</option>}</FancySelect>}
           {expanded === requirement.id && createPortal(<div className="requirement-detail-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setExpanded(''); }}><section className="requirement-detail-panel" role="dialog" aria-modal="true" aria-label={`Requirement ${requirement.reqCode}`}><div className="requirement-detail-heading"><div><div className="import-eyebrow">{requirement.reqCode} · {requirement.account}</div><h2>{requirement.roleTitle}</h2><p>{requirement.positions} positions · {requirement.workLocation} · Raised by {requirement.raisedBy}</p></div><button className="icon-button" aria-label="Close requirement details" onClick={() => setExpanded('')}>×</button></div><div className="mt-4 space-y-4"><div className="grid grid-cols-2 gap-3 text-sm">{role !== 'User' && <span>Expected bottom line <b>{money(summary.expectedBottomLine)}</b></span>}<span>Realised revenue <b>{money(summary.realised)}</b></span>{role !== 'User' && <span>Realised bottom line <b>{money(summary.realisedBottomLine)}</b></span>}<span>Source meeting <b>{activities.find(activity => activity.id === requirement.sourceMeeting)?.meetingLevel || requirement.sourceMeeting}</b></span></div>
@@ -244,7 +252,7 @@ export default function RequirementsPage({ flow = 'recruitment', onFlowChange }:
             {requirement.requirementType === 'Staffing' && <RequirementCandidates requirementId={requirement.id}/>}
           </div></section></div>, document.body)}
         </article>;
-      })}{items.length === 0 && <div className="requirement-empty">No requirements here yet</div>}</div></section>;
+      })}{items.length === 0 && <div className="requirement-empty"><Inbox size={32} aria-hidden="true"/><span>No requirements here yet</span></div>}</div></section>;
     })}</div>
 
     {activeFlow === 'Staffing' && <section className="requirement-table-section"><div className="requirement-table-heading"><div><div className="import-eyebrow">STAKEHOLDER SCORECARD</div><h2>Requirement value and fulfilment</h2></div></div><div className="card overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-muted border-b"><th className="p-3">Stakeholder</th><th className="p-3">Account</th><th className="p-3">Potential revenue</th><th className="p-3">Positions</th><th className="p-3">Joined</th><th className="p-3">Fill rate</th><th className="p-3">Realised revenue</th></tr></thead><tbody>{stakeholders.map(row => <tr className="border-b" key={row.contact.id}><td className="p-3 font-semibold">{row.contact.fullName}</td><td className="p-3">{row.contact.account}</td><td className="p-3">{money(row.potential)}</td><td className="p-3">{row.requested}</td><td className="p-3">{row.joined}</td><td className="p-3">{row.requested ? Math.round(row.joined / row.requested * 100) : 0}%</td><td className="p-3">{money(row.realised)}</td></tr>)}</tbody></table></div><p className="mt-2 text-xs text-muted">This demo stores these entries in this browser only. Margin defaults, currency rules, and annual targets still need BD approval.</p></section>}

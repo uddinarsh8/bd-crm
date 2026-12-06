@@ -720,16 +720,17 @@ def update_requirement(requirement_id: str, data: dict[str, Any], user: User = D
     if not r or (user.role == "User" and r.contact.owner_id != user.id): raise HTTPException(404, "Requirement not found.")
     if user.role == "User" and any(key in data for key in ("expectedMarginPercent", "potentialBottomLine", "realisedBottomLine")):
         raise HTTPException(403, "Only BD Leads and Administrators can edit margin values.")
-    before = {"roleTitle": r.role_title, "skills": r.skills, "positionsRequested": r.positions_requested, "experienceRange": r.experience_range, "workLocation": r.work_location, "monthlyBillRate": r.monthly_bill_rate, "contractMonths": r.contract_months, "feePerHire": r.fee_per_hire, "projectValue": r.project_value, "expectedMarginPercent": r.expected_margin_percent, "potentialRevenue": r.potential_revenue, "potentialBottomLine": r.potential_bottom_line, "summary": r.summary}
+    before = {"roleTitle": r.role_title, "raisedByContactId": r.contact_id, "dateReceived": jsonable(r.date_received), "skills": r.skills, "positionsRequested": r.positions_requested, "experienceRange": r.experience_range, "workLocation": r.work_location, "engagementType": r.engagement_type, "monthlyBillRate": r.monthly_bill_rate, "contractMonths": r.contract_months, "feePerHire": r.fee_per_hire, "projectValue": r.project_value, "expectedMarginPercent": r.expected_margin_percent, "potentialRevenue": r.potential_revenue, "potentialBottomLine": r.potential_bottom_line, "summary": r.summary}
     title = str(data.get("roleTitle", r.role_title)).strip(); count = int(data.get("positionsRequested", r.positions_requested)); summary = str(data.get("summary", r.summary)).strip()
+    engagement_type = str(data.get("engagementType", r.engagement_type or "Contract"))
     bill_rate = data.get("monthlyBillRate", r.monthly_bill_rate); months = data.get("contractMonths", r.contract_months); fee = data.get("feePerHire", r.fee_per_hire); project = data.get("projectValue", r.project_value)
     try:
         if not title or len(title) > 160 or count < 1 or len(summary) > 250: raise ValueError()
         req_type = str(data.get("requirementType", r.requirement_type))
-        if req_type not in ("Staffing", "Business", "Technical"): raise ValueError()
-        terms = ((bill_rate, months) if r.engagement_type == "Contract" else (fee,) if r.engagement_type == "Permanent hire" else (project,)) if req_type == "Staffing" else ()
+        if req_type not in ("Staffing", "Business", "Technical") or engagement_type not in ("Contract", "Permanent hire", "Project/RPO"): raise ValueError()
+        terms = ((bill_rate, months) if engagement_type == "Contract" else (fee,) if engagement_type == "Permanent hire" else (project,)) if req_type == "Staffing" else ()
         if any(value is None or float(value) <= 0 for value in terms): raise ValueError()
-        if req_type == "Staffing" and r.engagement_type == "Contract" and int(months) < 1: raise ValueError()
+        if req_type == "Staffing" and engagement_type == "Contract" and int(months) < 1: raise ValueError()
         margin = r.expected_margin_percent if user.role == "User" else float(data.get("expectedMarginPercent", r.expected_margin_percent))
         if margin is None or not 0 <= float(margin) <= 100: raise ValueError()
     except (TypeError, ValueError): raise HTTPException(400, "Enter a valid role, position count, summary, commercial terms, and margin.")
@@ -744,7 +745,14 @@ def update_requirement(requirement_id: str, data: dict[str, Any], user: User = D
             position = removable.pop(0); r.positions.remove(position)
         if len(r.positions) > count: raise HTTPException(400, "Only unassigned open positions can be removed.")
 
-    r.role_title = title; r.skills = data.get("skills", r.skills); r.positions_requested = count; r.experience_range = data.get("experienceRange", r.experience_range); r.work_location = data.get("workLocation", r.work_location); r.monthly_bill_rate = bill_rate; r.contract_months = months; r.fee_per_hire = fee; r.project_value = project; r.expected_margin_percent = margin; r.summary = summary
+    r.role_title = title; r.skills = data.get("skills", r.skills); r.positions_requested = count; r.experience_range = data.get("experienceRange", r.experience_range); r.work_location = data.get("workLocation", r.work_location); r.engagement_type = engagement_type; r.monthly_bill_rate = bill_rate; r.contract_months = months; r.fee_per_hire = fee; r.project_value = project; r.expected_margin_percent = margin; r.summary = summary
+    if data.get("contactId"):
+        contact = db.get(Contact, str(data["contactId"]))
+        if not contact or contact.account_id != r.account_id: raise HTTPException(400, "Choose a stakeholder linked to this account.")
+        r.contact_id = contact.id
+    if data.get("dateReceived"):
+        try: r.date_received = datetime.combine(date.fromisoformat(str(data["dateReceived"])), datetime.min.time(), timezone.utc)
+        except ValueError: raise HTTPException(400, "Enter a valid requirement received date.")
     req_type = str(data.get("requirementType", r.requirement_type))
     r.requirement_type = req_type
     r.business_needs = data.get("businessNeeds", r.business_needs)
@@ -752,10 +760,10 @@ def update_requirement(requirement_id: str, data: dict[str, Any], user: User = D
     r.technical_stack = data.get("technicalStack", r.technical_stack or [])
     r.technical_specifications = data.get("technicalSpecifications", r.technical_specifications)
     r.technical_deliverables = data.get("technicalDeliverables", r.technical_deliverables)
-    r.potential_revenue = potential({"engagementType": r.engagement_type, "monthlyBillRate": bill_rate, "contractMonths": months, "feePerHire": fee, "projectValue": project}, count) if req_type == "Staffing" else 0
+    r.potential_revenue = potential({"engagementType": engagement_type, "monthlyBillRate": bill_rate, "contractMonths": months, "feePerHire": fee, "projectValue": project}, count) if req_type == "Staffing" else 0
     r.potential_bottom_line = r.potential_revenue * float(margin) / 100; recalculate(r)
     if r.status != "On Hold": r.status = derive_status(r)
-    after = {"roleTitle": r.role_title, "skills": r.skills, "positionsRequested": r.positions_requested, "experienceRange": r.experience_range, "workLocation": r.work_location, "monthlyBillRate": r.monthly_bill_rate, "contractMonths": r.contract_months, "feePerHire": r.fee_per_hire, "projectValue": r.project_value, "expectedMarginPercent": r.expected_margin_percent, "potentialRevenue": r.potential_revenue, "potentialBottomLine": r.potential_bottom_line, "summary": r.summary}
+    after = {"roleTitle": r.role_title, "raisedByContactId": r.contact_id, "dateReceived": jsonable(r.date_received), "skills": r.skills, "positionsRequested": r.positions_requested, "experienceRange": r.experience_range, "workLocation": r.work_location, "engagementType": r.engagement_type, "monthlyBillRate": r.monthly_bill_rate, "contractMonths": r.contract_months, "feePerHire": r.fee_per_hire, "projectValue": r.project_value, "expectedMarginPercent": r.expected_margin_percent, "potentialRevenue": r.potential_revenue, "potentialBottomLine": r.potential_bottom_line, "summary": r.summary}
     audit(db, user, "Requirement details and value updated", "Requirement", r.id, r.requirement_code, before, after); db.commit()
     return requirement_view(r, user.role != "User")
 

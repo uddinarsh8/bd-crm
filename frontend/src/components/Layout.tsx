@@ -1,13 +1,13 @@
 ﻿import { useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Activity, BarChart3, Bell, Building2, HelpCircle, History, LayoutDashboard, LogOut, Menu, Megaphone, Search, Settings2, Upload, Users, X } from 'lucide-react';
+import { Activity, BarChart3, Bell, Building2, HelpCircle, History, LayoutDashboard, LogOut, Menu, Megaphone, Search, Settings2, Users, X } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 
 const GROUPS = [
   { label: 'WORKSPACE', items: [['/', 'Dashboard', LayoutDashboard], ['/clients', 'Clients', Building2], ['/candidates', 'Candidates', Users]] },
   { label: 'ACTIVITY & ENGAGEMENT', items: [['/activities', 'Activities & Engagement', Activity]] },
   { label: 'GROWTH', items: [['/reports', 'Reports', BarChart3], ['/marketing', 'Marketing', Megaphone]] },
-  { label: 'TOOLS', items: [['/import', 'Data Import', Upload], ['/audit', 'Audit History', History], ['/admin', 'Administration', Settings2]] },
+  { label: 'TOOLS', items: [['/audit', 'Audit History', History], ['/admin', 'Administration', Settings2]] },
 ] as const;
 
 const TITLES: Record<string, string> = {
@@ -17,7 +17,7 @@ const TITLES: Record<string, string> = {
 };
 
 export default function Layout() {
-  const { role, userName, canAdmin, tasks, contacts, accounts, requirements, apiMode } = useApp();
+  const { role, userName, canAdmin, tasks, contacts, accounts, requirements, apiMode, dataLoading } = useApp();
   const { pathname } = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -50,8 +50,8 @@ export default function Layout() {
       </div>
       <div className="workspace-chip"><span className="workspace-dot" /> NTT DATA  /  DEMO</div>
 
-      <nav className="sidebar-nav flex-1 overflow-y-auto">
-        {visibleGroups.map(group => <section className="nav-group" key={group.label}>
+      <nav className="sidebar-nav flex-1 overflow-y-auto" aria-busy={dataLoading}>
+        {dataLoading ? <div className="sidebar-loading" aria-label="Loading navigation">{Array.from({length: 8}, (_, index) => <span className="skeleton-shimmer sidebar-skeleton-item" key={index} />)}</div> : visibleGroups.map(group => <section className="nav-group" key={group.label}>
           <div className="nav-caption">{group.label}</div>
           {group.items.map(([path, label, Icon]) =>
             <NavLink end={path === '/'} key={path} to={path} onClick={() => setMenuOpen(false)} className={({ isActive }) => `nav-link ${isActive ? 'is-active' : ''}`}>
@@ -80,11 +80,11 @@ export default function Layout() {
         <div className="topbar-tools">
           {role !== 'Marketing' && <div className="search-wrap relative"><Search size={16} /><input aria-label="Search CRM" placeholder="Search people, accounts, requirements" value={search} onChange={event => setSearch(event.target.value)} />{searchTerm && <div className="absolute left-0 right-0 top-full z-30 mt-2 max-h-80 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-xl">{searchContacts.map(contact => <NavLink key={contact.id} to={`/contacts/${contact.id}`} onClick={() => setSearch('')} className="block rounded-lg px-3 py-2 text-sm hover:bg-slate-50"><b>{contact.fullName}</b><small className="block text-slate-500">Contact · {contact.account}</small></NavLink>)}{searchAccounts.map(account => <NavLink key={account.id} to="/accounts" onClick={() => setSearch('')} className="block rounded-lg px-3 py-2 text-sm hover:bg-slate-50"><b>{account.name}</b><small className="block text-slate-500">Account</small></NavLink>)}{searchRequirements.map(requirement => <NavLink key={requirement.id} to="/requirements" onClick={() => setSearch('')} className="block rounded-lg px-3 py-2 text-sm hover:bg-slate-50"><b>{requirement.reqCode} · {requirement.roleTitle}</b><small className="block text-slate-500">Requirement · {requirement.raisedBy}</small></NavLink>)}{!searchContacts.length&&!searchAccounts.length&&!searchRequirements.length&&<div className="px-3 py-2 text-sm text-slate-500">No matching records</div>}</div>}</div>}
           <div className="today-label">{today}</div>
-          {role !== 'Marketing' && <div className="relative"><button className="icon-button notification-button" aria-label="Notifications" aria-expanded={panel === 'notifications'} onClick={() => setPanel(panel === 'notifications' ? null : 'notifications')}><Bell size={18} />{overdueCount > 0 && <i />}</button>{panel === 'notifications' && <section className="utility-popover" aria-label="Notifications"><div className="utility-popover-title"><b>Notifications</b><button onClick={() => setPanel(null)} aria-label="Close">×</button></div>{permittedTasks.filter(task => task.status !== 'Completed' && task.dueDate <= todayKey).slice(0, 5).map(task => <NavLink key={task.id} to="/follow-ups" onClick={() => setPanel(null)} className="utility-notification"><span className="notification-dot"/><span><b>{task.dueDate < todayKey ? 'Overdue follow-up' : 'Due today'}</b><small>{task.title}</small></span></NavLink>)}{!permittedTasks.some(task => task.status !== 'Completed' && task.dueDate <= todayKey) && <p className="utility-empty">You’re all caught up. No follow-ups are due.</p>}<NavLink className="utility-footer" to="/follow-ups" onClick={() => setPanel(null)}>View follow-ups <span>→</span></NavLink></section>}</div>}
+          {role !== 'Marketing' && <div className="relative"><button className="icon-button notification-button" aria-label="Notifications" aria-expanded={panel === 'notifications'} onClick={() => setPanel(panel === 'notifications' ? null : 'notifications')}><Bell size={18} /></button>{panel === 'notifications' && <section className="utility-popover" aria-label="Notifications"><div className="utility-popover-title"><b>Notifications</b><button onClick={() => setPanel(null)} aria-label="Close">×</button></div>{permittedTasks.filter(task => task.status !== 'Completed' && task.dueDate <= todayKey).slice(0, 5).map(task => <NavLink key={task.id} to="/follow-ups" onClick={() => setPanel(null)} className="utility-notification"><span className="notification-dot"/><span><b>{task.dueDate < todayKey ? 'Overdue follow-up' : 'Due today'}</b><small>{task.title}</small></span></NavLink>)}{!permittedTasks.some(task => task.status !== 'Completed' && task.dueDate <= todayKey) && <p className="utility-empty">You’re all caught up. No follow-ups are due.</p>}<NavLink className="utility-footer" to="/follow-ups" onClick={() => setPanel(null)}>View follow-ups <span>→</span></NavLink></section>}</div>}
           <div className="topbar-avatar">{userName[0]}</div>
         </div>
       </header>
-      <div className="page-content"><Outlet /></div>
+      <div className="page-content"><div key={pathname} className="route-content"><Outlet /></div></div>
     </main>
     {panel === 'help' && <div className="help-popover-wrap" onClick={event => { if (event.target === event.currentTarget) setPanel(null); }}><section className="help-popover" role="dialog" aria-modal="true" aria-label="Help and support"><button className="help-close" onClick={() => setPanel(null)} aria-label="Close help">×</button><div className="help-icon"><HelpCircle size={20}/></div><div className="import-eyebrow">BD CRM GUIDE</div><h2>How can we help?</h2>{role === 'Marketing' ? <><p>Use Marketing to prepare and track social content through review and performance reporting.</p><ul><li><b>Plan content</b><span>Open the Marketing calendar to create and organize posts.</span></li><li><b>Get approval</b><span>Submit a draft for review. An authorized approver can approve it.</span></li><li><b>Record results</b><span>After publishing manually, enter the post's T+2 or T+7 results.</span></li></ul></> : <><p>Use the sidebar to move between your accounts, contacts, interactions, follow-ups, and open requirements.</p><ul><li><b>Log a conversation</b><span>Open Activities, choose a contact, and save the interaction.</span></li><li><b>Keep work moving</b><span>Complete a follow-up and optionally add the next action.</span></li><li><b>Demo data</b><span>Your demo changes are saved in this browser only.</span></li></ul></>}<button className="btn" onClick={() => setPanel(null)}>Got it</button></section></div>}
   </div>;
