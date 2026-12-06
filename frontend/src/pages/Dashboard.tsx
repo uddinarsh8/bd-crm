@@ -2,7 +2,6 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { ArrowRight, ArrowUpRight, CalendarDays, Check, Clock3, Flame, IndianRupee, Linkedin, Mail, Phone, Plus, UserRound, UsersRound } from 'lucide-react';
 import { useApp } from '../store/AppContext';
-import type { Contact } from '../types';
 import { accountMatchesFlow, techSolutionAccountNames, type BusinessFlow } from '../utils/businessFlow';
 import { apiEnabled, apiRequest } from '../utils/api';
 import { formatDate, formatDateTime } from '../utils/dateFormat';
@@ -19,7 +18,7 @@ function Metric({ label, value, note, icon: Icon, tone, to, loading = false }: {
 }
 
 export default function Dashboard() {
-  const { role, userName, contacts, tasks, requirements, activities, auditEntries, recentContactIds, accounts, dataLoading, refreshFromApi, notify } = useApp();
+  const { role, userName, contacts, tasks, requirements, activities, auditEntries, accounts, dataLoading, refreshFromApi, notify } = useApp();
   const [params] = useSearchParams();
   const [queueScope, setQueueScope] = useState<'Today' | 'This week'>('Today');
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
@@ -81,6 +80,51 @@ export default function Dashboard() {
   const solutionPipelineValue = openSolutionDeals.reduce((sum, deal) => sum + Number(deal.value ?? deal.estimatedValue ?? 0), 0);
   const financialYearStart = `${localNow.getFullYear()-(localNow.getMonth()<3?1:0)}-04-01`;
   const companyRevenue = visibleRequirements.filter(requirement=>requirement.dateReceived>=financialYearStart).reduce((total, requirement) => total + (requirement.requirementType === 'Business' || requirement.requirementType === 'Technical' ? 0 : (requirement.positionsData || []).filter(position=>position.status==='Joined').reduce((sum,position)=>sum+Number(requirement.engagementType==='Project/RPO'?(requirement.projectValue||0)/Math.max(requirement.positions,1):requirement.engagementType==='Permanent hire'?position.actualRateOrFee:position.actualRateOrFee*(requirement.durationMonths||0)),0)),0);
+  const financialYear = localNow.getMonth() >= 3 ? localNow.getFullYear() : localNow.getFullYear() - 1;
+  const elapsedMonths = localNow.getMonth() >= 3 ? localNow.getMonth() - 2 : localNow.getMonth() + 10;
+  const monthNames = ['Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec','Jan','Feb','Mar'];
+  const revenueByMonth = monthNames.slice(0, elapsedMonths).map((month, index) => {
+    const year = financialYear + (index >= 9 ? 1 : 0);
+    const monthNumber = String((index + 3) % 12 + 1).padStart(2, '0');
+    return { month, key: `${year}-${monthNumber}`, value: 0 };
+  });
+  if (flow === 'recruitment') for (const requirement of visibleRequirements) {
+    if (requirement.requirementType === 'Business' || requirement.requirementType === 'Technical') continue;
+    for (const position of requirement.positionsData || []) {
+      if (position.status !== 'Joined' || !position.joiningDate) continue;
+      const bucket = revenueByMonth.find(item => item.key === position.joiningDate.slice(0, 7));
+      if (!bucket) continue;
+      const amount = requirement.engagementType === 'Project/RPO'
+        ? Number(requirement.projectValue || 0) / Math.max(requirement.positions, 1)
+        : Number(position.actualRateOrFee || 0) * (requirement.engagementType === 'Permanent hire' ? 1 : Number(requirement.durationMonths || 0));
+      bucket.value += amount;
+    }
+  }
+  const revenueMax = Math.max(...revenueByMonth.map(item => item.value), 1);
+  const revenuePoints = revenueByMonth.map((item, index) => ({ ...item, x: revenueByMonth.length > 1 ? 22 + index * 356 / (revenueByMonth.length - 1) : 200, y: 102 - item.value / revenueMax * 76 }));
+  const revenueLine = revenuePoints.map((point, index) => `${index ? 'L' : 'M'} ${point.x} ${point.y}`).join(' ');
+  const callsCount = visibleActivities.filter(activity => /^call/i.test(activity.type)).length;
+  const meetingsCount = visibleActivities.filter(activity => /meeting/i.test(activity.type)).length;
+  const emailsCount = visibleActivities.filter(activity => /email/i.test(activity.type)).length;
+  const activeClientCount = new Set(flowContacts.map(contact => contact.account)).size;
+  const companyActivityCounts = new Map<string, number>();
+  for (const activity of visibleActivities) {
+    const companies = new Set(activity.contactIds.map(id => contacts.find(contact => contact.id === id)?.account).filter((name): name is string => Boolean(name)));
+    for (const company of companies) companyActivityCounts.set(company, (companyActivityCounts.get(company) || 0) + 1);
+  }
+  const activityCompanyRows = [...companyActivityCounts].sort((a, b) => b[1] - a[1]).slice(0, 4);
+  const maxCompanyActivities = Math.max(...activityCompanyRows.map(([, count]) => count), 1);
+  const companyMinutes = new Map<string, number>();
+  for (const activity of visibleActivities) {
+    const minutes = Number(activity.durationMinutes || 0);
+    if (minutes <= 0) continue;
+    const companies = new Set(activity.contactIds.map(id => contacts.find(contact => contact.id === id)?.account).filter((name): name is string => Boolean(name)));
+    for (const company of companies) companyMinutes.set(company, (companyMinutes.get(company) || 0) + minutes);
+  }
+  const timeCompanyRows = [...companyMinutes].sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const mostActiveCompanies = activityCompanyRows.slice(0, 3);
+  const completedTasks = flowTasks.filter(task => task.status === 'Completed').length;
+  const overallFollowupRate = flowTasks.length ? Math.round(completedTasks / flowTasks.length * 100) : 0;
   const leader = role === 'Leader';
   const firstName = userName.split(' ')[0];
   const dateLabel = formatDate(new Date());
@@ -97,21 +141,20 @@ export default function Dashboard() {
   };
 
   return <ContentTransition transitionKey={flow} className="dashboard-page">
-    <div className="dashboard-heading">
-      <div><div className="eyebrow">{flow === 'solutions' ? 'TECH SOLUTIONS' : 'RECRUITMENT'}  /  {role.toUpperCase()}</div><h1>{greeting}, {firstName}<span className="greeting-period">.</span></h1><p>{dataLoading ? <span className="skeleton-shimmer dashboard-pressure-skeleton" aria-label="Loading dashboard summary"/> : role === 'Marketing' ? 'Your marketing work and upcoming actions, at a glance.' : pressureLine}</p>{isStale && <small className="dashboard-stale">Showing data from {formatDateTime(lastUpdatedAt!)} · <button type="button" onClick={() => void refreshDashboard()} disabled={refreshing}>{refreshing ? 'Refreshing…' : 'Refresh'}</button></small>}</div>
-      <div className="date-pill"><CalendarDays size={15} />{dateLabel}</div>
-    </div>
-    {!leader && role !== 'Marketing' && <div className="dashboard-action-row"><Link className="dashboard-action-secondary" to={`/clients?flow=${flow}&view=stakeholders`}><Plus size={15}/> Add a contact</Link><Link className="dashboard-action-primary" to={`/activities?flow=${flow}&view=interactions`}>Log an interaction <ArrowRight size={14}/></Link><Link className="dashboard-action-secondary" to={`/clients?flow=${flow}&view=import`}>Import data <ArrowRight size={14}/></Link></div>}
-
-    {/* Keep the welcome banner mounted once; switching workstreams only changes the data below. */}
-    <section className="welcome-panel" aria-label="Business development workspace">
-      <div className="welcome-copy"><div className="welcome-label"><span /> YOUR BD DESK</div><h2>{leader ? 'The team is building momentum.' : 'Make the next conversation count.'}</h2><p>{leader ? 'A live view of client relationships and team activity.' : 'A thoughtful follow-up today can move a relationship forward.'}</p>
+    <div className="dashboard-intro">
+      <div className="dashboard-intro-main">
+        <div className="eyebrow">{flow === 'solutions' ? 'TECH SOLUTIONS' : 'RECRUITMENT'}  /  {role.toUpperCase()}</div>
+        <h1>{greeting}, {firstName}<span className="greeting-period">.</span></h1>
+        <p>{dataLoading ? <span className="skeleton-shimmer dashboard-pressure-skeleton" aria-label="Loading dashboard summary"/> : role === 'Marketing' ? 'Your marketing work and upcoming actions, at a glance.' : pressureLine}</p>
+        {isStale && <small className="dashboard-stale">Showing data from {formatDateTime(lastUpdatedAt!)} ? <button type="button" onClick={() => void refreshDashboard()} disabled={refreshing}>{refreshing ? 'Refreshing?' : 'Refresh'}</button></small>}
+        {!leader && role !== 'Marketing' && <div className="dashboard-action-row"><Link className="dashboard-action-primary" to={`/clients?flow=${flow}&view=stakeholders`}><Plus size={15}/> Add contact</Link><Link className="dashboard-action-secondary" to={`/activities?flow=${flow}&view=interactions`}><CalendarDays size={15}/> Log interaction</Link><Link className="dashboard-action-secondary" to={`/clients?flow=${flow}&view=import`}>Import data <ArrowRight size={14}/></Link></div>}
       </div>
-      <div className="welcome-art" aria-hidden="true"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="orbit-core"><UsersRound size={29} strokeWidth={1.5}/></div><span className="orbit-node node-one"/><span className="orbit-node node-two"/><span className="orbit-node node-three"/></div>
-      <div className="welcome-foot"><span>NTT DATA</span><i /> Relationship workspace</div>
-    </section>
-
-    <div className="section-heading"><div><h2>Relationship pulse</h2><p>Current portfolio snapshot</p></div><Link to={`/reports?flow=${flow}`} className="text-link">View reports <ArrowRight size={15} /></Link></div>
+      <aside className="dashboard-intro-aside">
+        <div className="dashboard-date"><CalendarDays size={16}/><span>Today, {dateLabel}</span></div>
+        <div className="dashboard-encouragement"><span className="dashboard-encouragement-icon"><ArrowUpRight size={18}/></span><span><b>{leader ? 'Team relationship pulse' : 'Keep the conversation moving'}</b><small>{leader ? 'Review the work that needs attention today.' : 'Your consistent follow-through helps relationships grow.'}</small></span><ArrowRight size={15}/></div>
+      </aside>
+    </div>
+    <div className="section-heading dashboard-section-heading"><div><h2>Relationship pulse</h2><p>Current portfolio snapshot</p></div><Link to={`/reports?flow=${flow}`} className="text-link">View all <ArrowRight size={15} /></Link></div>
     <section key={flow} className="metric-grid workstream-panel-enter">
       {leader ? <>
         <Metric label="Accounts" value={accounts.filter(account => accountMatchesFlow(account.name, flow, solutionAccounts, requirements)).length} note="Across this workstream" icon={UsersRound} tone="tone-blue" to={`/clients?flow=${flow}&view=accounts`} loading={dataLoading} />
@@ -122,31 +165,52 @@ export default function Dashboard() {
         <Metric label={flow === 'solutions' ? 'My solution stakeholders' : 'My contacts'} value={visibleContacts.length} note="In your portfolio" icon={UsersRound} tone="tone-blue" to={`/clients?flow=${flow}&view=stakeholders`} loading={dataLoading} />
         <Metric label="Hot relationships" value={hot} note="Ready for a next step" icon={Flame} tone="tone-rose" to={`/clients?flow=${flow}&view=stakeholders`} loading={dataLoading} />
         <Metric label="Warm relationships" value={warm} note="Keep the conversation going" icon={UserRound} tone="tone-amber" to={`/clients?flow=${flow}&view=stakeholders`} loading={dataLoading} />
-        <Link to="/activities?view=follow-ups" className="metric-card dashboard-followup-split"><div className="metric-icon tone-violet"><Clock3 size={18}/></div><div className="metric-copy"><span>Follow-up status</span><div className="followup-split-values"><b>{onTrackCount}<small>On track</small></b><b>{dueSoonDefinitionConfirmed ? dueSoonTasks.length : '—'}<small>Due soon</small></b><b>{overdue}<small>Overdue</small></b></div><small>{dueSoonDefinitionConfirmed ? 'Based on the confirmed due-soon window' : 'Due-soon rule pending team confirmation'}</small></div><ArrowUpRight className="metric-arrow" size={16}/></Link>
+        <Link to={`/activities?flow=${flow}&view=follow-ups`} className="metric-card dashboard-followup-split"><div className="metric-icon tone-violet"><Clock3 size={18}/></div><div className="metric-copy"><span>Follow-up status</span><div className="followup-split-values">{dataLoading ? <span className="skeleton-shimmer dashboard-followup-skeleton" aria-label="Loading"/> : <><b>{onTrackCount}<small>On track</small></b><b>{dueSoonDefinitionConfirmed ? dueSoonTasks.length : '?'}<small>Due soon</small></b><b>{overdue}<small>Overdue</small></b></>}</div><small>{dataLoading ? <span className="skeleton-shimmer dashboard-followup-skeleton" aria-label="Loading"/> : dueSoonDefinitionConfirmed ? 'Based on the confirmed due-soon window' : 'Due-soon rule pending team confirmation'}</small></div><ArrowUpRight className="metric-arrow" size={16}/></Link>
       </>}
     </section>
-    {!dataLoading && role !== 'Marketing' && canShowDayProgress && <section className="dashboard-day-progress"><div><b>Your day</b><span>{completedTodayCount} of {progressTaskIds.size} follow-ups cleared today</span></div><div className="dashboard-progress-track"><i style={{ width: `${dayProgressPercent}%` }}/></div></section>}
-    {flow === 'recruitment' ? <section className="card mb-5 flex flex-wrap items-center justify-between gap-4 border-l-4 border-l-[#ff3d8b] p-4 sm:p-5 workstream-panel-enter" aria-label="Company Revenue"><div><div className="eyebrow">CURRENT FINANCIAL YEAR</div><h2 className="mt-1 text-lg font-bold">Company Revenue</h2><p className="text-sm text-muted">Calculated from staffing positions marked Joined. Business and technical requirements do not add revenue.</p></div><div className="company-revenue-value"><span className="metric-icon tone-rose"><IndianRupee size={16} strokeWidth={1.9}/></span><b className="text-2xl font-bold text-[#0f1b3d]">{dataLoading ? <span className="skeleton-shimmer revenue-value-skeleton" aria-label="Loading"/> : new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(companyRevenue)}</b></div></section> : <section className="card mb-5 flex flex-wrap items-center justify-between gap-4 border-l-4 border-l-[#ff3d8b] p-4 sm:p-5 workstream-panel-enter" aria-label="Tech solutions pipeline"><div><div className="eyebrow">OPEN OPPORTUNITIES</div><h2 className="mt-1 text-lg font-bold">Tech solutions pipeline</h2><p className="text-sm text-muted">Estimated value across open solution deals.</p></div><div className="text-right"><b className="block text-2xl font-bold text-[#0f1b3d]">{dataLoading ? <span className="skeleton-shimmer revenue-value-skeleton" aria-label="Loading"/> : new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(solutionPipelineValue)}</b><small className="text-muted">{dataLoading ? <span className="skeleton-shimmer revenue-note-skeleton" aria-label="Loading"/> : <>{openSolutionDeals.length} open {openSolutionDeals.length === 1 ? 'deal' : 'deals'}</>}</small></div></section>}
+    <div className="dashboard-mid-grid">
+      <section className="panel-card dashboard-revenue-panel">
+        <div className="panel-heading"><div><div className="panel-kicker">{flow === 'solutions' ? 'OPEN OPPORTUNITIES' : `FINANCIAL YEAR ${financialYear}-${String(financialYear + 1).slice(-2)}`}</div><h2>{flow === 'solutions' ? 'Tech solutions pipeline' : 'Company Revenue'}</h2><p>{flow === 'solutions' ? 'Estimated value across open solution deals.' : 'Revenue from staffing positions recorded as joined.'}</p></div><Link className="panel-link" to={flow === 'solutions' ? `/clients?flow=${flow}&view=deals` : `/reports?flow=${flow}`}>{flow === 'solutions' ? 'View deals' : 'Revenue details'} <ArrowRight size={14}/></Link></div>
+        <div className="dashboard-revenue-content">
+          <div className="dashboard-revenue-total"><span className="metric-icon tone-rose"><IndianRupee size={17}/></span><b>{dataLoading ? <span className="skeleton-shimmer revenue-value-skeleton" aria-label="Loading"/> : new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(flow === 'solutions' ? solutionPipelineValue : companyRevenue)}</b><small>{flow === 'solutions' ? `${openSolutionDeals.length} open ${openSolutionDeals.length === 1 ? 'deal' : 'deals'}` : `Total revenue ? FY ${financialYear}-${String(financialYear + 1).slice(-2)}`}</small>
+            {flow === 'recruitment' && (dataLoading ? <div className="dashboard-revenue-months"><span><i className="skeleton-shimmer dashboard-month-skeleton"/><small>This month</small></span><span><i className="skeleton-shimmer dashboard-month-skeleton"/><small>Last month</small></span></div> : <div className="dashboard-revenue-months"><span><b>{new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(revenueByMonth[revenueByMonth.length - 1]?.value || 0)}</b><small>This month</small></span><span><b>{new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(revenueByMonth[revenueByMonth.length - 2]?.value || 0)}</b><small>Last month</small></span></div>)}
+          </div>
+          {flow === 'recruitment' ? <div className="dashboard-revenue-chart"><div className="dashboard-chart-title">Monthly joined revenue</div>{dataLoading ? <div className="dashboard-chart-skeleton skeleton-shimmer" aria-label="Loading revenue chart"/> : revenueByMonth.some(item => item.value > 0) ? <svg viewBox="0 0 400 132" role="img" aria-label="Monthly revenue trend for the current financial year" preserveAspectRatio="none"><line x1="22" y1="24" x2="378" y2="24"/><line x1="22" y1="50" x2="378" y2="50"/><line x1="22" y1="76" x2="378" y2="76"/><line x1="22" y1="102" x2="378" y2="102"/><path className="dashboard-chart-area" d={`${revenueLine} L ${revenuePoints[revenuePoints.length - 1]?.x || 22} 102 L 22 102 Z`}/><path className="dashboard-chart-line" d={revenueLine}/>{revenuePoints.map(point=><circle key={point.key} cx={point.x} cy={point.y} r="3.2"/>)}{revenuePoints.map(point=><text key={`${point.key}-label`} x={point.x} y="123" textAnchor="middle">{point.month}</text>)}</svg> : <div className="dashboard-chart-empty">Joined-position revenue will appear here when recorded.</div>}</div> : <div className="dashboard-pipeline-deals">{openSolutionDeals.slice(0,4).map(deal=><div key={`${deal.account}-${deal.status}`}><span>{deal.account}</span><b>{new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(Number(deal.value || deal.estimatedValue || 0))}</b></div>)}{openSolutionDeals.length===0&&<div className="dashboard-chart-empty">Open solution deals will appear here.</div>}</div>}
+        </div>
+      </section>
+      <section className="panel-card dashboard-quick-stats">
+        <div className="panel-heading"><div><div className="panel-kicker">AT A GLANCE</div><h2>Quick stats</h2></div></div>
+        <div className="dashboard-quick-list">
+          {[{label:'Calls logged',value:callsCount,icon:Phone,href:`/activities?flow=${flow}&type=Call`,tone:'tone-violet'},{label:'Meetings held',value:meetingsCount,icon:CalendarDays,href:`/activities?flow=${flow}&type=Meeting`,tone:'tone-blue'},{label:'Emails logged',value:emailsCount,icon:Mail,href:`/activities?flow=${flow}&type=Email`,tone:'tone-rose'},{label:'Active clients',value:activeClientCount,icon:UsersRound,href:`/clients?flow=${flow}&view=accounts`,tone:'tone-green'}].map(item=><Link to={item.href} className="dashboard-quick-row" key={item.label}><span className={`metric-icon ${item.tone}`}><item.icon size={16}/></span><span>{item.label}</span><b>{dataLoading?<span className="skeleton-shimmer dashboard-quick-skeleton" aria-label="Loading"/>:item.value}</b><ArrowRight size={14}/></Link>)}
+        </div>
+      </section>
+    </div>
 
     <div className="dashboard-columns">
       {role !== 'Marketing' && <section className="panel-card dashboard-queue">
         <div className="panel-heading"><div><div className="panel-kicker">PRIORITISED WORK</div><h2>My queue</h2></div><div className="flex items-center gap-2"><div className="dashboard-scope" role="group" aria-label="Dashboard queue period">{(['Today','This week'] as const).map(scope=><button key={scope} type="button" aria-pressed={queueScope===scope} onClick={()=>setQueueScope(scope)}>{scope}</button>)}</div><Link className="panel-link" to={`/activities?flow=${flow}&view=follow-ups`}>All follow-ups <ArrowRight size={14}/></Link></div></div>
+        {!dataLoading && canShowDayProgress && <div className="dashboard-day-progress"><div><b>Your day</b><span>{completedTodayCount} of {progressTaskIds.size} follow-ups cleared today</span></div><div className="dashboard-progress-track"><i style={{ width: `${dayProgressPercent}%` }}/></div></div>}
         {dataLoading ? <div className="followup-list">{Array.from({length:3},(_,index)=><div className="dashboard-row-skeleton" key={index}><span className="skeleton-shimmer"/><span className="skeleton-shimmer"/><span className="skeleton-shimmer"/></div>)}</div> : <><div className="dashboard-queue-groups">{queueGroups.map(group=><details key={group.name} open={group.name===queueGroups[0]?.name}><summary>{group.name} due <b>{group.tasks.length}</b></summary><div className="dashboard-queue-list">{group.tasks.slice(0,5).map(task=>{const contact=contacts.find(person=>person.id===task.contactId);const daysLate=Math.max(0,Math.floor((Date.parse(`${todayKey}T00:00:00+05:30`)-Date.parse(`${task.dueDate}T00:00:00+05:30`))/86400000));const Icon=taskIcon(task.title);return <article className="dashboard-queue-item" key={task.id}><span className="followup-type-chip"><Icon size={15}/></span><div className="dashboard-queue-copy"><b>{contact?.fullName||'Contact'} · {contact?.account||'Account'}</b><span>{task.title}</span><small>{task.dueDate<todayKey?`Waiting ${daysLate} day${daysLate===1?'':'s'} · Follow-up past due`:'Due today'}</small></div><div className="dashboard-queue-actions"><Link to={`/activities?flow=${flow}&view=follow-ups&complete=${encodeURIComponent(task.id)}`}>Complete</Link>{contact&&<Link to={`/activities?flow=${flow}&view=interactions&contact=${encodeURIComponent(contact.id)}&type=Call`}>Log a call</Link>}</div></article>})}</div></details>)}</div>{queueTasks.length===0&&<p className="dashboard-queue-empty">Nothing due {queueScope==='Today'?'today':'this week'}. New follow-ups will appear here.</p>}</>}
         {readyRequirement&&!dataLoading&&<Link className="dashboard-ready-nudge" to={`/clients?flow=${flow}&view=requirements`}><Check size={15}/><span>1 requirement may be ready to review — an L1 meeting is recorded.</span><ArrowRight size={14}/></Link>}
         <Link className="panel-bottom-link" to={`/activities?flow=${flow}&view=follow-ups`}>Open follow-up board <ArrowRight size={15}/></Link>
       </section>}
 
       <section className="panel-card activity-panel">
-        <div className="panel-heading"><div><div className="panel-kicker">RECENT CONVERSATIONS</div><h2>Activity</h2></div><Link className="panel-link" to="/activities">View all <ArrowRight size={14}/></Link></div>
+        <div className="panel-heading"><div><div className="panel-kicker">RECENT CONVERSATIONS</div><h2>Recent Activity</h2></div><Link className="panel-link" to={`/activities?flow=${flow}`}>View all <ArrowRight size={14}/></Link></div>
         <div className="activity-list">{dataLoading ? Array.from({length: 4}, (_, index) => <div className="dashboard-row-skeleton" key={index}><span className="skeleton-shimmer"/><span className="skeleton-shimmer"/><span className="skeleton-shimmer"/></div>) : visibleActivities.slice(0, 4).map((a, i) => <div className="activity-row" key={a.id}>
           <div className={`activity-dot activity-dot-${i % 3}`}><span /></div><div className="activity-main"><div><b>{a.type.replace(' (formal)', '').replace(' (informal)', '')}</b>{a.meetingLevel && <span className="level-chip">{a.meetingLevel}</span>}<time>{formatDateTime(a.date,a.time)}</time></div><p>{a.summary}</p><small>{a.loggedBy}</small></div>
         </div>)}</div>
-        <Link className="panel-bottom-link" to="/activities">See activity timeline <ArrowRight size={15}/></Link>
+        <Link className="panel-bottom-link" to={`/activities?flow=${flow}`}>See activity timeline <ArrowRight size={15}/></Link>
       </section>
 
-      <section className="panel-card">
-        <div className="panel-heading"><div><div className="panel-kicker">PICK UP WHERE YOU LEFT OFF</div><h2>Recently viewed</h2></div><Link className="panel-link" to="/contacts">All contacts <ArrowRight size={14}/></Link></div>
-        <div className="followup-list">{recentContactIds.map(id => visibleContacts.find(contact => contact.id === id)).filter((contact): contact is Contact => Boolean(contact)).slice(0, 5).map((contact, index) => <Link key={contact.id} to={`/contacts/${contact.id}`} className="followup-row"><div className="followup-marker"><span>{String(index + 1).padStart(2, '0')}</span></div><div className="followup-main"><b>{contact.fullName}</b><span>{contact.designation} / {contact.account}</span></div><div className="followup-date">{contact.relationshipStatus}</div></Link>)}{recentContactIds.length === 0 && <p className="p-4 text-sm text-muted">Contacts you open will appear here.</p>}</div>
+      <section className="panel-card dashboard-insights">
+        <div className="panel-heading"><div><div className="panel-kicker">ACCOUNT ENGAGEMENT</div><h2>Business insights</h2></div><Link className="panel-link" to={`/reports?flow=${flow}`}>View all <ArrowRight size={14}/></Link></div>
+        <div className="dashboard-insights-grid">
+          <article className="dashboard-insight-tile"><h3>Most active clients</h3>{dataLoading ? <span className="skeleton-shimmer dashboard-insight-loading" aria-label="Loading"/> : mostActiveCompanies.length ? mostActiveCompanies.map(([company,count],index)=><div className="dashboard-active-company" key={company}><span className={`dashboard-company-avatar avatar-tone-${index}`}>{company.slice(0,1)}</span><span><b>{company}</b><small>{count} {count===1?'activity':'activities'}</small></span></div>) : <p className="dashboard-insight-empty">Client activity will appear here when logged.</p>}</article>
+          <article className="dashboard-insight-tile"><h3>Activity by company</h3>{dataLoading ? <span className="skeleton-shimmer dashboard-insight-loading" aria-label="Loading"/> : activityCompanyRows.length ? activityCompanyRows.map(([company,count])=><div className="dashboard-company-bar" key={company}><span>{company}</span><b>{Math.round(count / Math.max(visibleActivities.length,1) * 100)}%</b><i><em style={{width:`${Math.max(8,count / maxCompanyActivities * 100)}%`}}/></i></div>) : <p className="dashboard-insight-empty">No client activity recorded yet.</p>}</article>
+          <article className="dashboard-insight-tile"><h3>Time spent per client</h3>{dataLoading ? <span className="skeleton-shimmer dashboard-insight-loading" aria-label="Loading"/> : timeCompanyRows.length ? timeCompanyRows.map(([company,minutes])=><div className="dashboard-time-row" key={company}><span>{company}</span><b>{Math.floor(minutes/60)}h {minutes%60}m</b></div>) : <p className="dashboard-insight-empty">Time totals appear when activity duration is recorded.</p>}</article>
+          <article className="dashboard-insight-tile dashboard-completion-tile"><h3>Follow-up completion</h3>{dataLoading ? <span className="skeleton-shimmer dashboard-insight-loading" aria-label="Loading"/> : flowTasks.length ? <><div className="dashboard-completion-ring" style={{background:`conic-gradient(#ff3d8b ${overallFollowupRate * 3.6}deg, #e8edf5 0deg)`}}><span>{overallFollowupRate}%</span></div><div><b>{completedTasks} of {flowTasks.length} completed</b><small>Across this workstream</small></div></> : <p className="dashboard-insight-empty">Follow-up progress will appear when items are added.</p>}</article>
+        </div>
       </section>
     </div>
   </ContentTransition>;
