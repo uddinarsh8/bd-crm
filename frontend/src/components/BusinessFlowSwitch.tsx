@@ -15,7 +15,7 @@ export default function BusinessFlowSwitch({
 }) {
   return <div className={`business-flow-switch ${className}`} role="group" aria-label={ariaLabel}>
     <span className={`business-flow-indicator ${value === 'solutions' ? 'is-solutions' : ''}`} aria-hidden="true" />
-    <button type="button" aria-pressed={value === 'recruitment'} onClick={() => onChange('recruitment')} className={value === 'recruitment' ? 'is-selected' : ''}>{labels.recruitment}</button>
-    <button type="button" aria-pressed={value === 'solutions'} onClick={() => onChange('solutions')} className={value === 'solutions' ? 'is-selected' : ''}>{labels.solutions}</button>
+    <button type="button" aria-pressed={value === 'recruitment'} onClick={() => { sessionStorage.setItem('bdcrm-business-flow', 'recruitment'); onChange('recruitment'); }} className={value === 'recruitment' ? 'is-selected' : ''}>{labels.recruitment}</button>
+    <button type="button" aria-pressed={value === 'solutions'} onClick={() => { sessionStorage.setItem('bdcrm-business-flow', 'solutions'); onChange('solutions'); }} className={value === 'solutions' ? 'is-selected' : ''}>{labels.solutions}</button>
   </div>;
 }

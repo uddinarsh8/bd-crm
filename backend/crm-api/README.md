@@ -26,7 +26,10 @@ Set these in the API Vercel project for Production. Add Preview values separatel
 | `ALLOWED_ORIGINS` | `https://bd-crm-demo.vercel.app` |
 | `AI_SERVICE_URL` | Private HTTPS URL of the deployed AI service; omit to use demo matching only |
 | `AI_SERVICE_SHARED_KEY` | Long random shared key, matching the AI service; server-side only |
+| `CANDIDATE_DOCUMENT_ENCRYPTION_KEY` | Fernet key used to encrypt candidate ID and photo files before database storage; generate with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and store only in the API environment |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | Email provider credentials; without these, password reset and scheduled emails cannot be delivered |
+
+Keep `CANDIDATE_DOCUMENT_ENCRYPTION_KEY` backed up securely and unchanged: losing or rotating it makes existing ID/photo files unreadable. Private candidate document routes are limited to Administrators, BD Leads, and Users assigned to a candidate requirement; file uploads and views are audited. Do not upload real IDs or photos to a demo deployment unless the client has approved the purpose, access, and retention period.
 
 The AI service has its own environment: `OPENAI_API_KEY`, `OPENAI_MODEL` (default `gpt-4o-mini`), and the same `AI_SERVICE_SHARED_KEY`. Deploy it as a separate private FastAPI service and allow the CRM API to reach it. Do not expose the AI service to the browser. Candidate matching sends role, skills, experience, and location only; it does not send names, contact details, resumes, or notes.
 

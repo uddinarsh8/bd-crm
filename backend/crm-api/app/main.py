@@ -12,6 +12,7 @@ from email.message import EmailMessage
 import csv
 import io
 import httpx
+from cryptography.fernet import Fernet, InvalidToken
 from typing import Any
 from uuid import UUID
 
@@ -22,7 +23,7 @@ from sqlalchemy import cast, func, or_, select, text
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import Base, engine, get_db
-from app.models import (Account, Activity, ActivityParticipant, AccountComment, PipelineStageHistory, Candidate, RequirementCandidate, CandidateStageHistory, CandidateActivity, AuditEvent, Contact, DropdownValue, FollowUpTask,
+from app.models import (Account, Activity, ActivityParticipant, AccountComment, PipelineStageHistory, Candidate, CandidateBackgroundCheck, CandidatePrivateDocument, RequirementCandidate, CandidateStageHistory, CandidateActivity, AuditEvent, Contact, DropdownValue, FollowUpTask,
                         NotificationSetting, Position, RecentContact, Requirement, SavedContactView, User,
                         Deal, DealComponent, ComplianceDealDetail, ProcessAssessment, ROIMetric, ROIActual,
                         TrainingProgram, TalentRequest, OutreachSequence, SequenceEnrollment, MessageTemplate,
@@ -688,6 +689,14 @@ def create_requirement(data: dict[str, Any], user: User = Depends(require_roles(
     meeting = db.get(Activity, meeting_id) if meeting_id else None
     if meeting_id and (not meeting or meeting.account_id != c.account_id or not meeting.type.startswith("Meeting")):
         raise HTTPException(400, "Choose a meeting from the selected client, or leave the meeting blank.")
+    requested_bd_owner = str(data.get("bdOwner") or user.full_name).strip()
+    if requested_bd_owner.casefold() != user.full_name.casefold():
+        if user.role not in ("Administrator", "BDLead"):
+            raise HTTPException(403, "You can assign a requirement only to yourself.")
+        assigned_user = db.scalar(select(User).where(func.lower(User.full_name) == requested_bd_owner.lower(), User.is_active.is_(True), User.role.in_(["User", "BDLead"])))
+        if not assigned_user:
+            raise HTTPException(400, "Choose an active BD Lead or User as the requirement owner.")
+        requested_bd_owner = assigned_user.full_name
     req_type = str(data.get("requirementType", "Staffing"))
     if req_type not in ("Staffing", "Business", "Technical"): raise HTTPException(400, "Choose Staffing, Business, or Technical requirement type.")
     count = int(data.get("positionsRequested") or (1 if req_type != "Staffing" else 0)); kind = data.get("engagementType", "Contract")
@@ -705,12 +714,12 @@ def create_requirement(data: dict[str, Any], user: User = Depends(require_roles(
     year = datetime.now(timezone.utc).year; sequence = len(db.scalars(select(Requirement.id).where(Requirement.date_received >= datetime(year, 1, 1, tzinfo=timezone.utc))).all()) + 1
     stack = data.get("technicalStack", [])
     if not isinstance(stack, list) or any(not isinstance(x, str) for x in stack): raise HTTPException(400, "Technical stack must be a list of text values.")
-    r = Requirement(requirement_code=f"REQ-{year}-{sequence:03}", contact_id=c.id, account_id=c.account_id, source_meeting_id=meeting.id if meeting else None, requirement_type=req_type, business_needs=data.get("businessNeeds"), commercial_expectations=data.get("commercialExpectations"), technical_stack=[x.strip()[:80] for x in stack if x.strip()], technical_specifications=data.get("technicalSpecifications"), technical_deliverables=data.get("technicalDeliverables"), role_title=str(data["roleTitle"]).strip(), skills=data.get("skills"), positions_requested=count, experience_range=data.get("experienceRange"), work_location=data.get("workLocation"), bd_owner=user.full_name, engagement_type=kind, monthly_bill_rate=data.get("monthlyBillRate"), contract_months=data.get("contractMonths"), fee_per_hire=data.get("feePerHire"), project_value=data.get("projectValue"), expected_margin_percent=margin, potential_revenue=amount, potential_bottom_line=amount * margin / 100, summary=str(data.get("summary", "")).strip(), status="New")
+    r = Requirement(requirement_code=f"REQ-{year}-{sequence:03}", contact_id=c.id, account_id=c.account_id, source_meeting_id=meeting.id if meeting else None, requirement_type=req_type, business_needs=data.get("businessNeeds"), commercial_expectations=data.get("commercialExpectations"), technical_stack=[x.strip()[:80] for x in stack if x.strip()], technical_specifications=data.get("technicalSpecifications"), technical_deliverables=data.get("technicalDeliverables"), role_title=str(data["roleTitle"]).strip(), skills=data.get("skills"), positions_requested=count, experience_range=data.get("experienceRange"), work_location=data.get("workLocation"), bd_owner=requested_bd_owner, engagement_type=kind, monthly_bill_rate=data.get("monthlyBillRate"), contract_months=data.get("contractMonths"), fee_per_hire=data.get("feePerHire"), project_value=data.get("projectValue"), expected_margin_percent=margin, potential_revenue=amount, potential_bottom_line=amount * margin / 100, summary=str(data.get("summary", "")).strip(), status="New")
     r.positions = [Position(position_number=n) for n in range(1, count + 1)]
     if c.engagement_stage != "Requirement":
         old_stage = c.engagement_stage; c.engagement_stage = "Requirement"; db.flush()
         db.add(PipelineStageHistory(contact_id=c.id, from_stage=old_stage, to_stage="Requirement", changed_by_id=user.id, activity_id=meeting.id if meeting else None))
-    db.add(r); db.flush(); audit(db, user, "Requirement created", "Requirement", r.id, r.requirement_code, new={"requirementType": req_type, "roleTitle": r.role_title, "positions": count, "potentialRevenue": amount, "sourceMeeting": meeting.id if meeting else None}); db.commit()
+    db.add(r); db.flush(); audit(db, user, "Requirement created", "Requirement", r.id, r.requirement_code, new={"requirementType": req_type, "roleTitle": r.role_title, "positions": count, "potentialRevenue": amount, "sourceMeeting": meeting.id if meeting else None, "bdOwner": r.bd_owner}); db.commit()
     r = db.scalar(select(Requirement).options(joinedload(Requirement.contact), joinedload(Requirement.account), joinedload(Requirement.positions)).where(Requirement.id == r.id)); return requirement_view(r, user.role != "User")
 
 
@@ -970,6 +979,126 @@ def candidate_activity_view(item: CandidateActivity) -> dict[str, Any]:
 def candidate_accessible_to_user(db: Session, candidate_id: str, user: User) -> bool:
     if user.role != "User": return True
     return bool(db.scalar(select(RequirementCandidate.id).join(Requirement).join(Contact).where(RequirementCandidate.candidate_id == candidate_id, Contact.owner_id == user.id).limit(1)))
+
+
+BACKGROUND_CHECK_TYPES = ("Full background verification", "Criminal check only", "Identity verification", "Employment verification", "Other")
+BACKGROUND_CHECK_STATUSES = ("Not started", "In progress", "Clear", "Review needed", "Failed", "Not required")
+PRIVATE_DOCUMENT_CATEGORIES = ("id", "photo")
+
+
+def candidate_private_access(candidate_id: str, user: User, db: Session) -> Candidate:
+    candidate = db.get(Candidate, candidate_id)
+    if not candidate or user.role not in ("Administrator", "BDLead", "User") or not candidate_accessible_to_user(db, candidate_id, user):
+        raise HTTPException(404, "Candidate not found.")
+    return candidate
+
+
+def candidate_document_cipher() -> Fernet:
+    key = settings.candidate_document_encryption_key.strip()
+    if not key:
+        raise HTTPException(503, "Private candidate file storage is not configured. Set CANDIDATE_DOCUMENT_ENCRYPTION_KEY on the CRM server.")
+    try:
+        return Fernet(key.encode())
+    except (ValueError, TypeError) as error:
+        raise HTTPException(503, "Private candidate file encryption key is invalid. Configure a Fernet key on the CRM server.") from error
+
+
+def background_check_view(item: CandidateBackgroundCheck | None, candidate: Candidate) -> dict[str, Any]:
+    return {"candidateId": candidate.id, "checkType": item.check_type if item else "Full background verification", "status": item.status if item else "Not started", "provider": item.provider if item else None, "initiatedAt": jsonable(item.initiated_at) if item else None, "completedAt": jsonable(item.completed_at) if item else None, "notes": item.notes if item else None, "updatedAt": jsonable(item.updated_at) if item else None}
+
+
+@app.get("/api/candidates/{candidate_id}/background-check")
+def get_candidate_background_check(candidate_id: str, user: User = Depends(caller), db: Session = Depends(get_db)):
+    candidate = candidate_private_access(candidate_id, user, db)
+    item = db.scalar(select(CandidateBackgroundCheck).where(CandidateBackgroundCheck.candidate_id == candidate.id))
+    return background_check_view(item, candidate)
+
+
+@app.put("/api/candidates/{candidate_id}/background-check")
+def save_candidate_background_check(candidate_id: str, data: dict[str, Any], user: User = Depends(require_roles("Administrator", "BDLead", "User")), db: Session = Depends(get_db)):
+    candidate = candidate_private_access(candidate_id, user, db)
+    check_type = str(data.get("checkType") or "").strip()
+    status = str(data.get("status") or "").strip()
+    notes = str(data.get("notes") or "").strip() or None
+    provider = str(data.get("provider") or "").strip() or None
+    if check_type not in BACKGROUND_CHECK_TYPES or status not in BACKGROUND_CHECK_STATUSES:
+        raise HTTPException(400, "Choose a supported background-check type and status.")
+    if len(notes or "") > 1000 or len(provider or "") > 160:
+        raise HTTPException(400, "Provider must be at most 160 characters and operational notes at most 1,000 characters.")
+    def parse_optional_date(value: Any, label: str) -> date | None:
+        if not value: return None
+        try: return date.fromisoformat(str(value))
+        except ValueError as error: raise HTTPException(400, f"Enter a valid {label} date.") from error
+    initiated = parse_optional_date(data.get("initiatedAt"), "start")
+    completed = parse_optional_date(data.get("completedAt"), "completion")
+    if completed and initiated and completed < initiated:
+        raise HTTPException(400, "Completion date cannot be before the start date.")
+    item = db.scalar(select(CandidateBackgroundCheck).where(CandidateBackgroundCheck.candidate_id == candidate.id))
+    before = {"checkType": item.check_type, "status": item.status, "provider": item.provider, "initiatedAt": jsonable(item.initiated_at), "completedAt": jsonable(item.completed_at)} if item else None
+    if not item:
+        item = CandidateBackgroundCheck(candidate_id=candidate.id)
+        db.add(item)
+    item.check_type = check_type; item.status = status; item.provider = provider; item.initiated_at = initiated; item.completed_at = completed; item.notes = notes; item.updated_by_id = user.id
+    audit(db, user, "Candidate background check updated", "Candidate", candidate.id, candidate.full_name, old=before, new={"checkType": check_type, "status": status, "provider": provider, "initiatedAt": jsonable(initiated), "completedAt": jsonable(completed)})
+    db.commit(); db.refresh(item)
+    return background_check_view(item, candidate)
+
+
+@app.get("/api/candidates/{candidate_id}/documents")
+def list_candidate_private_documents(candidate_id: str, user: User = Depends(caller), db: Session = Depends(get_db)):
+    candidate = candidate_private_access(candidate_id, user, db)
+    rows = db.scalars(select(CandidatePrivateDocument).where(CandidatePrivateDocument.candidate_id == candidate.id).order_by(CandidatePrivateDocument.category)).all()
+    return [{"id": row.id, "category": row.category, "documentType": row.document_type, "fileName": row.file_name, "contentType": row.content_type, "uploadedAt": jsonable(row.uploaded_at)} for row in rows]
+
+
+@app.put("/api/candidates/{candidate_id}/documents/{category}")
+async def save_candidate_private_document(candidate_id: str, category: str, file: UploadFile = File(...), document_type: str = Query(default=""), user: User = Depends(require_roles("Administrator", "BDLead", "User")), db: Session = Depends(get_db)):
+    candidate = candidate_private_access(candidate_id, user, db)
+    if category not in PRIVATE_DOCUMENT_CATEGORIES:
+        raise HTTPException(400, "Document category must be id or photo.")
+    file_name = (file.filename or "candidate-document").replace("\\", "/").split("/")[-1][:255]
+    extension = file_name.rsplit(".", 1)[-1].lower() if "." in file_name else ""
+    allowed = {"id": {"pdf", "jpg", "jpeg", "png", "webp"}, "photo": {"jpg", "jpeg", "png", "webp"}}[category]
+    allowed_types = {"application/pdf", "image/jpeg", "image/png", "image/webp", "application/octet-stream"}
+    if extension not in allowed or file.content_type not in allowed_types or (category == "photo" and file.content_type == "application/pdf"):
+        raise HTTPException(400, "ID documents must be PDF or image files; candidate photos must be JPG, PNG, or WebP.")
+    if len(document_type) > 80:
+        raise HTTPException(400, "Document type must be at most 80 characters.")
+    content = await file.read(5 * 1024 * 1024 + 1)
+    if len(content) > 5 * 1024 * 1024:
+        raise HTTPException(413, "Candidate ID and photo files must be 5 MB or smaller.")
+    if extension == "pdf" and not content.startswith(b"%PDF-"):
+        raise HTTPException(400, "The selected ID file is not a valid PDF.")
+    if not content:
+        raise HTTPException(400, "Choose a file to upload.")
+    encrypted = candidate_document_cipher().encrypt(content)
+    item = db.scalar(select(CandidatePrivateDocument).where(CandidatePrivateDocument.candidate_id == candidate.id, CandidatePrivateDocument.category == category))
+    before = {"fileName": item.file_name} if item else None
+    if not item:
+        item = CandidatePrivateDocument(candidate_id=candidate.id, category=category)
+        db.add(item)
+    item.document_type = document_type.strip() or None; item.file_name = file_name; item.content_type = file.content_type or "application/octet-stream"; item.encrypted_data = encrypted; item.uploaded_by_id = user.id
+    db.flush()
+    audit(db, user, "Candidate private document uploaded", "CandidatePrivateDocument", item.id, candidate.full_name, old=before, new={"category": category, "fileName": file_name, "documentType": item.document_type})
+    db.commit(); db.refresh(item)
+    return {"id": item.id, "category": item.category, "documentType": item.document_type, "fileName": item.file_name, "contentType": item.content_type, "uploadedAt": jsonable(item.uploaded_at)}
+
+
+@app.get("/api/candidates/{candidate_id}/documents/{category}/file")
+def get_candidate_private_document(candidate_id: str, category: str, user: User = Depends(caller), db: Session = Depends(get_db)):
+    candidate = candidate_private_access(candidate_id, user, db)
+    if category not in PRIVATE_DOCUMENT_CATEGORIES:
+        raise HTTPException(404, "Candidate document not found.")
+    item = db.scalar(select(CandidatePrivateDocument).where(CandidatePrivateDocument.candidate_id == candidate.id, CandidatePrivateDocument.category == category))
+    if not item:
+        raise HTTPException(404, "Candidate document not found.")
+    try:
+        content = candidate_document_cipher().decrypt(item.encrypted_data)
+    except InvalidToken as error:
+        raise HTTPException(500, "Candidate document could not be decrypted. Check the server encryption key.") from error
+    audit(db, user, "Candidate private document viewed", "CandidatePrivateDocument", item.id, candidate.full_name, new={"category": category})
+    db.commit()
+    return Response(content=content, media_type=item.content_type, headers={"Content-Disposition": f'inline; filename="{item.file_name.replace(chr(34), "")}"', "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
 
 
 @app.get("/api/candidates/{candidate_id}/activities")
@@ -1366,8 +1495,8 @@ WRITER_ROLES = ("Administrator", "BDLead", "User")
 MARKETING_ROLES = ("Administrator", "BDLead", "Marketing", "Leader")
 GROWTH_STAGES = {
     "Compliance Platform": ["Target", "Reach out", "L1 Discovery", "L2 Demo", "L3 Pilot scope", "Deal / handover"],
-    "AI Transformation": ["Target", "Reach out", "L1 Discovery", "L2 Assessment", "L3 Proposal", "Deal / handover"],
-    "AI Foundry": ["Target", "Reach out", "L1 Discovery", "L2 Assessment", "L3 Proposal", "Deal / handover"],
+    "AI Transformation": ["Target", "Reach out", "L1 Discovery", "L2 Demo", "L3 Pilot scope", "Deal / handover"],
+    "AI Foundry": ["Target", "Reach out", "L1 Discovery", "L2 Demo", "L3 Pilot scope", "Deal / handover"],
 }
 
 
@@ -1441,11 +1570,11 @@ def growth_update_deal(deal_id: str, data: dict[str, Any], user: User = Depends(
             raise HTTPException(409, "Record that sample documents were received, or add a reason before the demo.")
         if stage in ("L3 Pilot scope", "Deal / handover") and not (detail and (detail.pilot_scope or "").strip()):
             raise HTTPException(409, "Define the pilot scope before moving this opportunity forward.")
-    if item.workflow != "Compliance Platform" and stage in ("L3 Proposal", "Deal / handover"):
+    if item.workflow != "Compliance Platform" and stage in ("L3 Pilot scope", "Deal / handover"):
         if not db.scalar(select(ProcessAssessment.id).where(ProcessAssessment.deal_id == item.id)):
-            raise HTTPException(409, "Complete an AI process assessment before preparing the proposal.")
+            raise HTTPException(409, "Complete an AI process assessment before defining the pilot scope.")
         if not db.scalar(select(ROIMetric.id).where(ROIMetric.deal_id == item.id)):
-            raise HTTPException(409, "Add ROI baseline and target measures before preparing the proposal.")
+            raise HTTPException(409, "Add ROI baseline and target measures before defining the pilot scope.")
     item.stage = stage; item.estimated_value = max(0, float(data.get("estimatedValue", item.estimated_value) or 0))
     new_status = str(data.get("status", item.status))
     if new_status not in ("Open", "Won", "Lost"): raise HTTPException(400, "Deal status must be Open, Won, or Lost.")

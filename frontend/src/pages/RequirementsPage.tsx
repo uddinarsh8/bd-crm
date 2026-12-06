@@ -1,7 +1,7 @@
 import { FancySelect } from '../components/FancySelect';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Inbox } from 'lucide-react';
+import { FileSpreadsheet, Inbox } from 'lucide-react';
 import { PageTitle } from '../components/ui';
 import { useApp } from '../store/AppContext';
 import type { EngagementType, PositionRecord, PositionStatus, Requirement } from '../types';
@@ -10,6 +10,7 @@ import { apiEnabled, apiRequest } from '../utils/api';
 import RequirementCandidates from './RequirementCandidates';
 import type { BusinessFlow } from '../utils/businessFlow';
 import BusinessFlowSwitch from '../components/BusinessFlowSwitch';
+import RequirementCsvImport from './RequirementCsvImport';
 
 const TODAY = () => new Date().toISOString().slice(0, 10);
 const money = (value: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(value || 0);
@@ -42,7 +43,7 @@ function deriveRequirementStatus(positions: PositionRecord[]) {
 }
 
 export default function RequirementsPage({ flow = 'recruitment', onFlowChange }: { flow?: BusinessFlow; onFlowChange?: (flow: BusinessFlow) => void } = {}) {
-  const { requirements, setRequirements, contacts, setContacts, activities, canEdit, role, addAudit, refreshFromApi, lookups, notify } = useApp();
+  const { requirements, setRequirements, contacts, setContacts, activities, users, userName, canEdit, role, addAudit, refreshFromApi, lookups, notify } = useApp();
   const requirementStatuses = lookups.RequirementStatus?.length ? lookups.RequirementStatus : REQ_STATUSES;
   const canApproveStatus = role === 'Administrator' || role === 'BD Lead';
   const [activeFlow, setActiveFlow] = useState<'Staffing' | 'Tech solutions'>(flow === 'solutions' ? 'Tech solutions' : 'Staffing');
@@ -52,8 +53,12 @@ export default function RequirementsPage({ flow = 'recruitment', onFlowChange }:
   const [positionDrafts, setPositionDrafts] = useState<Record<string, PositionRecord>>({});
   const [requirementDrafts, setRequirementDrafts] = useState<Record<string, Requirement>>({});
   const [marginTouched, setMarginTouched] = useState(false);
+  const [showCsvImport, setShowCsvImport] = useState(false);
   const [marginDefaults, setMarginDefaults] = useState<Record<string, string>>({ Contract: '20', 'Permanent hire': '20', 'Project/RPO': '20' });
-  const [form, setForm] = useState({ contactId: contacts[0]?.id || '', meetingId: '', requirementType: 'Staffing' as 'Staffing'|'Business'|'Technical', businessNeeds: '', commercialExpectations: '', technicalStack: '', technicalSpecifications: '', technicalDeliverables: '', roleTitle: '', keySkills: '', positions: '1', experienceRange: '', workLocation: contacts[0]?.location || 'Bangalore', engagementType: 'Contract' as EngagementType, monthlyBillRate: '', durationMonths: '12', feePerHire: '', projectValue: '', expectedMarginPercent: '20', summary: '' });
+  const [form, setForm] = useState({ contactId: contacts[0]?.id || '', meetingId: '', bdOwner: userName, requirementType: 'Staffing' as 'Staffing'|'Business'|'Technical', businessNeeds: '', commercialExpectations: '', technicalStack: '', technicalSpecifications: '', technicalDeliverables: '', roleTitle: '', keySkills: '', positions: '1', experienceRange: '', workLocation: contacts[0]?.location || 'Bangalore', engagementType: 'Contract' as EngagementType, monthlyBillRate: '', durationMonths: '12', feePerHire: '', projectValue: '', expectedMarginPercent: '20', summary: '' });
+  useEffect(() => {
+    setForm(current => current.bdOwner ? current : { ...current, bdOwner: userName });
+  }, [userName]);
   useEffect(() => {
     if (!apiEnabled || marginTouched) return;
     void apiRequest<Record<string, unknown>>('/api/lookups').then(values => {
@@ -86,7 +91,7 @@ export default function RequirementsPage({ flow = 'recruitment', onFlowChange }:
     const quantity = Math.max(1, Number(form.positions) || 1);
     if (apiEnabled) {
       try {
-        await apiRequest('/api/requirements', { method: 'POST', body: JSON.stringify({ contactId: contact.id, sourceMeetingId: meeting?.id || null, requirementType: form.requirementType, businessNeeds: form.businessNeeds || null, commercialExpectations: form.commercialExpectations || null, technicalStack: form.technicalStack.split(',').map(item=>item.trim()).filter(Boolean), technicalSpecifications: form.technicalSpecifications || null, technicalDeliverables: form.technicalDeliverables || null, roleTitle: form.roleTitle.trim(), skills: form.keySkills, positionsRequested: quantity, experienceRange: form.experienceRange || null, workLocation: form.workLocation || null, engagementType: form.engagementType, monthlyBillRate: form.requirementType === 'Staffing' && form.engagementType === 'Contract' ? Number(form.monthlyBillRate) : null, contractMonths: form.requirementType === 'Staffing' && form.engagementType === 'Contract' ? Number(form.durationMonths) : null, feePerHire: form.requirementType === 'Staffing' && form.engagementType === 'Permanent hire' ? Number(form.feePerHire) : null, projectValue: form.requirementType === 'Staffing' && form.engagementType === 'Project/RPO' ? Number(form.projectValue) : null, expectedMarginPercent: Number(form.expectedMarginPercent), summary: form.summary.trim() }) });
+        await apiRequest('/api/requirements', { method: 'POST', body: JSON.stringify({ contactId: contact.id, bdOwner: form.bdOwner, sourceMeetingId: meeting?.id || null, requirementType: form.requirementType, businessNeeds: form.businessNeeds || null, commercialExpectations: form.commercialExpectations || null, technicalStack: form.technicalStack.split(',').map(item=>item.trim()).filter(Boolean), technicalSpecifications: form.technicalSpecifications || null, technicalDeliverables: form.technicalDeliverables || null, roleTitle: form.roleTitle.trim(), skills: form.keySkills, positionsRequested: quantity, experienceRange: form.experienceRange || null, workLocation: form.workLocation || null, engagementType: form.engagementType, monthlyBillRate: form.requirementType === 'Staffing' && form.engagementType === 'Contract' ? Number(form.monthlyBillRate) : null, contractMonths: form.requirementType === 'Staffing' && form.engagementType === 'Contract' ? Number(form.durationMonths) : null, feePerHire: form.requirementType === 'Staffing' && form.engagementType === 'Permanent hire' ? Number(form.feePerHire) : null, projectValue: form.requirementType === 'Staffing' && form.engagementType === 'Project/RPO' ? Number(form.projectValue) : null, expectedMarginPercent: Number(form.expectedMarginPercent), summary: form.summary.trim() }) });
         await refreshFromApi(); notify('Requirement saved.');
         setForm(current => ({ ...current, roleTitle: '', keySkills: '', positions: '1', meetingId: '', summary: '' }));
       } catch (error) { window.alert(error instanceof Error ? error.message : 'Requirement could not be saved.'); }
@@ -99,7 +104,7 @@ export default function RequirementsPage({ flow = 'recruitment', onFlowChange }:
       id: `req-${Date.now()}`, reqCode: `REQ-${TODAY().slice(0, 4)}-${String(requirements.length + 1).padStart(3, '0')}`,
       raisedBy: contact.fullName, raisedByContactId: contact.id, sourceMeeting: meeting?.id || '', requirementType: form.requirementType, businessNeeds: form.businessNeeds, commercialExpectations: form.commercialExpectations, technicalStack: form.technicalStack.split(',').map(item=>item.trim()).filter(Boolean), technicalSpecifications: form.technicalSpecifications, technicalDeliverables: form.technicalDeliverables, roleTitle: form.roleTitle.trim(),
       keySkills: form.keySkills, positions: quantity, experienceRange: form.experienceRange, workLocation: form.workLocation,
-      dateReceived: TODAY(), status: 'New', bdOwner: contact.bdOwner, account: contact.account, engagementType: form.engagementType,
+      dateReceived: TODAY(), status: 'New', bdOwner: form.bdOwner, account: contact.account, engagementType: form.engagementType,
       monthlyBillRate: Number(form.monthlyBillRate) || 0, durationMonths: Number(form.durationMonths) || 0,
       feePerHire: Number(form.feePerHire) || 0, projectValue: Number(form.projectValue) || 0,
       expectedMarginPercent: Number(form.expectedMarginPercent) || 0, actualMarginPercent: 0, positionsData, summary: form.summary,
@@ -205,12 +210,14 @@ export default function RequirementsPage({ flow = 'recruitment', onFlowChange }:
     : form.engagementType === 'Permanent hire' ? Number(form.positions) * Number(form.feePerHire) : Number(form.projectValue);
 
   return <div className="requirements-page">
-    <PageTitle title="Requirements" sub="Choose the work type to see its requirements and follow the right workflow." action={<span className="admin-demo-pill">{visibleRequirements.length} REQUIREMENTS</span>} />
+    <PageTitle title="Requirements" sub="Choose the work type to see its requirements and follow the right workflow." action={<div className="flex flex-wrap items-center gap-2"><span className="admin-demo-pill">{visibleRequirements.length} REQUIREMENTS</span>{canEdit && <button type="button" className="btn-ghost" onClick={() => setShowCsvImport(open => !open)}><FileSpreadsheet size={15}/>{showCsvImport ? 'Close CSV import' : 'Import CSV'}</button>}</div>} />
 
     <nav className="mb-4 flex flex-wrap gap-2" aria-label="Requirement workflow">
       <BusinessFlowSwitch value={activeFlow === 'Staffing' ? 'recruitment' : 'solutions'} ariaLabel="Requirement workstream" labels={{ recruitment: 'Staffing & recruitment', solutions: 'Tech solutions' }} onChange={nextFlow => { const flowName = nextFlow === 'recruitment' ? 'Staffing' : 'Tech solutions'; setActiveFlow(flowName); onFlowChange?.(nextFlow); setForm(current => ({ ...current, requirementType: flowName === 'Staffing' ? 'Staffing' : 'Technical' })); }} />
     </nav>
     <p className="mb-4 rounded-xl border border-pink-100 bg-pink-50/50 px-4 py-3 text-sm text-slate-600">{activeFlow === 'Staffing' ? 'Manage role details, candidate submissions, interviews, offers, and joining.' : 'Capture business or technical needs for the same client. Qualified opportunities continue in the Tech solutions section of the Client workspace.'}</p>
+
+    {showCsvImport && canEdit && <div className="mb-5"><RequirementCsvImport flow={activeFlow === 'Staffing' ? 'recruitment' : 'solutions'}/></div>}
 
     {activeFlow === 'Staffing' && <div className="grid gap-3 md:grid-cols-4 mb-5">
       {[["Potential revenue", total.potential], ...(role === 'User' ? [] : [["Expected bottom line", total.expected] as [string, number]]), ["Realised revenue", total.realised], ...(role === 'User' ? [] : [["Realised bottom line", total.realisedBottomLine] as [string, number]])].map(([label, value]) => <div className="card p-4" key={String(label)}><div className="text-xs uppercase tracking-wide text-muted">{label}</div><b className="mt-2 block text-xl">{money(Number(value))}</b></div>)}
@@ -220,7 +227,8 @@ export default function RequirementsPage({ flow = 'recruitment', onFlowChange }:
       <form className="mt-4 grid gap-3 md:grid-cols-2" onSubmit={createRequirement}>
         <div className="md:col-span-2 space-y-2"><label className="block text-sm font-medium">Work type</label><FancySelect className="input w-full" value={form.requirementType} onChange={event=>setForm(current=>({...current,requirementType:event.target.value as typeof current.requirementType}))}>{activeFlow === 'Staffing' ? <option value="Staffing">Staffing &amp; recruitment</option> : <><option value="Business">Technology solution — business need</option><option value="Technical">Technology solution — technical scope</option></>}</FancySelect><p className="rounded-lg bg-slate-50 p-3 text-sm text-muted">Staffing creates a candidate pipeline for this client. A technology solution captures the client need here, then the qualified opportunity is managed in Tech solutions using the same account and stakeholder records.</p></div>
         <FancySelect className="input" required value={form.contactId} onChange={event => { const contact = contacts.find(item => item.id === event.target.value); setForm(current => ({ ...current, contactId: event.target.value, workLocation: contact?.location || current.workLocation })); }}><option value="">Stakeholder who raised it</option>{contacts.map(contact => <option key={contact.id} value={contact.id}>{contact.fullName} · {contact.account}</option>)}</FancySelect>
-        <FancySelect className="input" value={form.meetingId} onChange={event => setForm(current => ({ ...current, meetingId: event.target.value }))}><option value="">Source meeting (optional)</option>{meetings.filter(meeting=>!form.contactId||meeting.contactIds.includes(form.contactId)).map(meeting => <option key={meeting.id} value={meeting.id}>{meeting.date} · {meeting.meetingLevel} · {contacts.find(contact => meeting.contactIds.includes(contact.id))?.fullName || 'Stakeholder'}</option>)}</FancySelect>
+                <FancySelect aria-label="Team member bringing this requirement" className="input" required value={form.bdOwner} onChange={event => setForm(current => ({ ...current, bdOwner: event.target.value }))}><option value="">Choose who brought in this requirement</option>{Array.from(new Set([userName, ...users.filter(user => user.isActive && (user.role === 'User' || user.role === 'BD Lead')).map(user => user.name)].filter(Boolean))).map(name => <option key={name} value={name}>{name}{name === userName ? ' (you)' : ''}</option>)}</FancySelect>
+        <FancySelect aria-label="Source meeting (optional)" className="input" value={form.meetingId} onChange={event => setForm(current => ({ ...current, meetingId: event.target.value }))}><option value="">Source meeting (optional)</option>{meetings.filter(meeting=>!form.contactId||meeting.contactIds.includes(form.contactId)).map(meeting => <option key={meeting.id} value={meeting.id}>{meeting.date} · {meeting.meetingLevel} · {contacts.find(contact => meeting.contactIds.includes(contact.id))?.fullName || 'Stakeholder'}</option>)}</FancySelect>
         <input className="input" required placeholder={form.requirementType === 'Staffing' ? 'Role title' : 'Requirement or solution title'} value={form.roleTitle} onChange={event => setForm(current => ({ ...current, roleTitle: event.target.value }))} />
         <input className="input" placeholder={form.requirementType === 'Staffing' ? 'Key skills' : 'Skills or focus areas'} value={form.keySkills} onChange={event => setForm(current => ({ ...current, keySkills: event.target.value }))} />
         {form.requirementType === 'Staffing' && <input className="input" required type="number" min="1" placeholder="Positions requested" value={form.positions} onChange={event => setForm(current => ({ ...current, positions: event.target.value }))} />}

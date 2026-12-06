@@ -18,10 +18,14 @@ const TITLES: Record<string, string> = {
 
 export default function Layout() {
   const { role, userName, canAdmin, tasks, contacts, accounts, requirements, apiMode, dataLoading } = useApp();
-  const { pathname } = useLocation();
+  const { pathname, search: locationSearch } = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [panel, setPanel] = useState<'notifications' | 'help' | null>(null);
+  const requestedFlow = new URLSearchParams(locationSearch).get('flow');
+  const activeFlow = requestedFlow === 'solutions' || requestedFlow === 'recruitment'
+    ? requestedFlow
+    : sessionStorage.getItem('bdcrm-business-flow') === 'solutions' ? 'solutions' : 'recruitment';
   const today = new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
   const title = pathname.startsWith('/contacts/') ? 'Contact profile' : (TITLES[pathname] || 'BD CRM');
   const todayParts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
@@ -33,10 +37,13 @@ export default function Layout() {
   const searchContacts = searchTerm && role !== 'Marketing' ? contacts.filter(contact => (role !== 'User' || contact.bdOwner === userName) && `${contact.fullName} ${contact.account} ${contact.designation} ${contact.vertical}`.toLowerCase().includes(searchTerm)).slice(0, 5) : [];
   const searchAccounts = searchTerm && role !== 'Marketing' ? accounts.filter(account => account.name.toLowerCase().includes(searchTerm)).slice(0, 3) : [];
   const searchRequirements = searchTerm && role !== 'Marketing' ? requirements.filter(requirement => (role !== 'User' || requirement.bdOwner === userName) && `${requirement.reqCode} ${requirement.roleTitle} ${requirement.raisedBy}`.toLowerCase().includes(searchTerm)).slice(0, 3) : [];
+  const flowAwarePaths = new Set(['/', '/clients', '/activities', '/reports', '/marketing']);
+  const navigationTarget = (path: string) => flowAwarePaths.has(path) ? `${path}?flow=${activeFlow}` : path;
   const visibleGroups = GROUPS.map(group => ({
     ...group,
     items: group.items.filter(([path]) =>
       ((path !== '/audit' && path !== '/admin') || canAdmin) &&
+      (path !== '/candidates' || activeFlow === 'recruitment') &&
       (path !== '/marketing' || ['Administrator', 'BD Lead', 'Marketing', 'Leader'].includes(role)) &&
       (role !== 'Marketing' || path === '/' || path === '/marketing')
     ),
@@ -54,7 +61,7 @@ export default function Layout() {
         {dataLoading ? <div className="sidebar-loading" aria-label="Loading navigation">{Array.from({length: 8}, (_, index) => <span className="skeleton-shimmer sidebar-skeleton-item" key={index} />)}</div> : visibleGroups.map(group => <section className="nav-group" key={group.label}>
           <div className="nav-caption">{group.label}</div>
           {group.items.map(([path, label, Icon]) =>
-            <NavLink end={path === '/'} key={path} to={path} onClick={() => setMenuOpen(false)} className={({ isActive }) => `nav-link ${isActive ? 'is-active' : ''}`}>
+            <NavLink end={path === '/'} key={path} to={navigationTarget(path)} onClick={() => setMenuOpen(false)} className={({ isActive }) => `nav-link ${isActive ? 'is-active' : ''}`}>
               <Icon size={17} strokeWidth={1.8} /><span>{label}</span>
               {path === '/activities' && overdueCount > 0 && <span className="nav-count">{overdueCount}</span>}
             </NavLink>)

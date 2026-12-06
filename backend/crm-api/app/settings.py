@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     ai_service_url: str = ""
     ai_service_shared_key: str = ""
+    candidate_document_encryption_key: str = ""
     create_schema_on_start: bool = False
 
     @field_validator("database_url", mode="before")

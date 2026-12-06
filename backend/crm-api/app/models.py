@@ -263,6 +263,36 @@ class CandidateActivity(Base):
     logged_by: Mapped[User | None] = relationship(foreign_keys=[logged_by_id])
 
 
+class CandidateBackgroundCheck(Base):
+    __tablename__ = "candidate_background_checks"
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    candidate_id: Mapped[str] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), unique=True, index=True)
+    check_type: Mapped[str] = mapped_column(String(60), default="Full background verification")
+    status: Mapped[str] = mapped_column(String(24), default="Not started", index=True)
+    provider: Mapped[str | None] = mapped_column(String(160))
+    initiated_at: Mapped[date | None] = mapped_column(Date)
+    completed_at: Mapped[date | None] = mapped_column(Date)
+    notes: Mapped[str | None] = mapped_column(String(1000))
+    updated_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    candidate: Mapped[Candidate] = relationship()
+
+
+class CandidatePrivateDocument(Base):
+    __tablename__ = "candidate_private_documents"
+    __table_args__ = (UniqueConstraint("candidate_id", "category", name="uq_candidate_private_document_category"),)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=new_id)
+    candidate_id: Mapped[str] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), index=True)
+    category: Mapped[str] = mapped_column(String(16))
+    document_type: Mapped[str | None] = mapped_column(String(80))
+    file_name: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(100))
+    encrypted_data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    uploaded_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    candidate: Mapped[Candidate] = relationship()
+
+
 class Position(Base):
     __tablename__ = "positions"
     __table_args__ = (UniqueConstraint("requirement_id", "position_number"),)

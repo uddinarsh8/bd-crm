@@ -1,22 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BriefcaseBusiness, FileSpreadsheet, GitBranch, UsersRound } from 'lucide-react';
+import { BriefcaseBusiness, FileSpreadsheet, GitBranch, IdCard, ShieldCheck, UsersRound } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { FancySelect } from '../components/FancySelect';
 import CandidateImport from './CandidateImport';
 import CandidateMatching from './CandidateMatching';
 import CandidateDirectoryTab from './CandidateDirectoryTab';
 import CandidatePipelineTab from './CandidatePipelineTab';
+import CandidateChecksTab from './CandidateChecksTab';
 import { apiEnabled, apiRequest } from '../utils/api';
 
 export default function CandidatesWorkspace() {
-  const { requirements, canEdit, notify } = useApp();
+  const { requirements, canEdit, notify, role } = useApp();
+  const canAccessPrivateCandidateRecords = ['Administrator', 'BD Lead', 'User'].includes(role);
   const staffingRequirements = useMemo(
     () => requirements.filter(requirement => (requirement.requirementType || 'Staffing') === 'Staffing')
       .slice().sort((a, b) => a.roleTitle.localeCompare(b.roleTitle)),
     [requirements],
   );
   const [selectedId, setSelectedId] = useState('');
-  const [section, setSection] = useState<'candidates' | 'pipeline' | 'matching' | 'import'>('candidates');
+  const [section, setSection] = useState<'candidates' | 'pipeline' | 'matching' | 'import' | 'background' | 'identity'>('candidates');
   const [selectedCandidateId, setSelectedCandidateId] = useState('');
 
   useEffect(() => {
@@ -65,12 +67,15 @@ export default function CandidatesWorkspace() {
       <button type="button" aria-pressed={section === 'pipeline'} onClick={() => setSection('pipeline')} className={`btn-ghost ${section === 'pipeline' ? 'border-[#0f1b3d] bg-[#0f1b3d] text-white' : ''}`}><GitBranch size={15}/> Pipeline</button>
       <button type="button" aria-pressed={section === 'matching'} onClick={() => setSection('matching')} className={`btn-ghost ${section === 'matching' ? 'border-[#0f1b3d] bg-[#0f1b3d] text-white' : ''}`}><BriefcaseBusiness size={15}/> Matching</button>
       <button type="button" aria-pressed={section === 'import'} onClick={() => setSection('import')} className={`btn-ghost ${section === 'import' ? 'border-[#0f1b3d] bg-[#0f1b3d] text-white' : ''}`}><FileSpreadsheet size={15}/> Import from Excel</button>
+      {canAccessPrivateCandidateRecords && <button type="button" aria-pressed={section === 'background'} onClick={() => setSection('background')} className={`btn-ghost ${section === 'background' ? 'border-[#0f1b3d] bg-[#0f1b3d] text-white' : ''}`}><ShieldCheck size={15}/> Background check</button>}
+      {canAccessPrivateCandidateRecords && <button type="button" aria-pressed={section === 'identity'} onClick={() => setSection('identity')} className={`btn-ghost ${section === 'identity' ? 'border-[#0f1b3d] bg-[#0f1b3d] text-white' : ''}`}><IdCard size={15}/> ID & photo</button>}
     </nav>
 
     {section === 'candidates' ? <CandidateDirectoryTab requirements={staffingRequirements} selectedRequirementId={selectedId} onSelectRequirement={setSelectedId} onViewPipeline={candidateId => { setSelectedCandidateId(candidateId); setSection('pipeline'); }}/>
     : section === 'pipeline' ? <CandidatePipelineTab requirements={staffingRequirements} selectedCandidateId={selectedCandidateId} onSelectCandidate={setSelectedCandidateId}/>
     : selectedRequirement && section === 'matching' ? <CandidateMatching requirement={selectedRequirement} canEdit={canEdit} onAdd={addMatchingCandidate}/>
     : selectedRequirement && section === 'import' ? <CandidateImport requirementId={selectedRequirement.id}/>
+    : section === 'background' || section === 'identity' ? <CandidateChecksTab tab={section} candidateId={selectedCandidateId} onCandidateChange={setSelectedCandidateId}/>
     : <section className="card border-dashed p-8 text-center">
       <BriefcaseBusiness className="mx-auto text-slate-400" size={26}/>
       <h3 className="mt-3 font-semibold text-slate-900">Add a staffing requirement first</h3>

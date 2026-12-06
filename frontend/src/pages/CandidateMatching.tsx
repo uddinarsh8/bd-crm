@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowRight, BriefcaseBusiness, CheckCircle2, Eye, MapPin, Search, Sparkles, UserRound, WandSparkles, X } from 'lucide-react';
+import { ArrowRight, BriefcaseBusiness, CheckCircle2, Eye, FileText, MapPin, Search, Sparkles, UserRound, WandSparkles, X } from 'lucide-react';
 import type { Requirement } from '../types';
-import { apiEnabled, apiRequest } from '../utils/api';
+import { apiBlob, apiEnabled, apiRequest } from '../utils/api';
 import { useApp } from '../store/AppContext';
+import { FancySelect } from '../components/FancySelect';
 
 const storeKey = 'bdcrm-candidate-applications-v1';
-type Candidate = { id: string; fullName: string; email?: string; phone?: string; designation?: string; skills?: string[]; experienceYears?: number; location?: string; source?: string };
+type Candidate = { id: string; fullName: string; email?: string; phone?: string; designation?: string; skills?: string[]; experienceYears?: number; location?: string; source?: string; resumeFileName?: string; resumeDataUrl?: string };
 type Cycle = { id: string; requirementId: string; candidate: Candidate; cycle: number; stage: string; status: string; selectionLocked: boolean; history?: Array<{ stage: string; status: string; changedAt: string }> };
 type AIResult = { candidateId: string; score: number; matchedSkills: string[]; missingSkills: string[]; experienceFit: string; locationFit: string; explanation: string; recommendation: string };
 type Match = { candidate: Candidate; score: number; matchedSkills: string[]; missingSkills: string[]; experienceFit: string; locationFit: string; explanation: string; recommendation: string; current?: Cycle };
 
 function terms(value: string) { return value.split(/[,;|/]+/).map(item => item.trim().toLowerCase()).filter(Boolean); }
+function openResumeDb(): Promise<IDBDatabase> { return new Promise((resolve, reject) => { const request = indexedDB.open('bdcrm-candidate-resumes-v1', 1); request.onupgradeneeded = () => request.result.createObjectStore('resumes'); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); }); }
+async function getDemoResume(candidateId: string): Promise<Blob | undefined> { const db = await openResumeDb(); const blob = await new Promise<Blob | undefined>((resolve, reject) => { const request = db.transaction('resumes', 'readonly').objectStore('resumes').get(candidateId); request.onsuccess = () => resolve(request.result as Blob | undefined); request.onerror = () => reject(request.error); }); db.close(); return blob; }
 function rateMatch(candidate: Candidate, requirement: Requirement, cycles: Cycle[]): Match {
   const required = terms(requirement.keySkills || '');
   const candidateTerms = [...(candidate.skills || []), candidate.designation || ''].map(item => item.toLowerCase());
@@ -46,10 +49,15 @@ export default function CandidateMatching({ requirement, canEdit, onAdd }: { req
   const [aiResults, setAIResults] = useState<Record<string, AIResult>>({});
   const [analysisLabel, setAnalysisLabel] = useState('Demo match guide · profile data is compared transparently');
   const [search, setSearch] = useState('');
+  const [experienceFilter, setExperienceFilter] = useState('any');
+  const [locationFilter, setLocationFilter] = useState('any');
+  const [jobFilter, setJobFilter] = useState('any');
+  const [skillFilter, setSkillFilter] = useState('any');
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState('');
   const [addingSamples, setAddingSamples] = useState(false);
   const [detailCandidate, setDetailCandidate] = useState<Candidate | null>(null);
+  const [openingResume, setOpeningResume] = useState(false);
   const [showRequirementDetails, setShowRequirementDetails] = useState(false);
 
   async function load() {
@@ -87,14 +95,49 @@ export default function CandidateMatching({ requirement, canEdit, onAdd }: { req
 
   useEffect(() => { void load(); }, [requirement.id]);
 
+  const matchLocations = useMemo(() => [...new Set(candidates.map(candidate => candidate.location).filter((value): value is string => Boolean(value)))].sort(), [candidates]);
+  const matchJobs = useMemo(() => [...new Set(candidates.map(candidate => candidate.designation).filter((value): value is string => Boolean(value)))].sort(), [candidates]);
+  const matchSkills = useMemo(() => [...new Set(candidates.flatMap(candidate => candidate.skills || []))].sort(), [candidates]);
   const matches = useMemo(() => candidates
-    .filter(candidate => `${candidate.fullName} ${candidate.designation || ''} ${(candidate.skills || []).join(' ')} ${candidate.location || ''}`.toLowerCase().includes(search.trim().toLowerCase()))
+    .filter(candidate => {
+      const textMatch = `${candidate.fullName} ${candidate.designation || ''} ${(candidate.skills || []).join(' ')} ${candidate.location || ''}`.toLowerCase().includes(search.trim().toLowerCase());
+      const years = candidate.experienceYears;
+      const experienceMatch = experienceFilter === 'any' || years != null && (experienceFilter === '0-2' ? years <= 2 : experienceFilter === '3-5' ? years >= 3 && years <= 5 : experienceFilter === '6-8' ? years >= 6 && years <= 8 : years >= 9);
+      return textMatch && experienceMatch && (locationFilter === 'any' || candidate.location === locationFilter) && (jobFilter === 'any' || candidate.designation === jobFilter) && (skillFilter === 'any' || (candidate.skills || []).includes(skillFilter));
+    })
     .map(candidate => {
       const fallback = rateMatch(candidate, requirement, cycles);
       const ai = aiResults[candidate.id];
       return ai ? { ...fallback, ...ai, candidate, current: fallback.current } : fallback;
     })
-    .sort((a, b) => b.score - a.score || a.candidate.fullName.localeCompare(b.candidate.fullName)), [candidates, cycles, requirement, search, aiResults]);
+    .sort((a, b) => b.score - a.score || a.candidate.fullName.localeCompare(b.candidate.fullName)), [candidates, cycles, requirement, search, experienceFilter, locationFilter, jobFilter, skillFilter, aiResults]);
+
+  function clearFilters() { setSearch(''); setExperienceFilter('any'); setLocationFilter('any'); setJobFilter('any'); setSkillFilter('any'); }
+
+  async function viewResume(candidate: Candidate) {
+    if (!candidate.resumeFileName) { notify('No CV has been uploaded for this candidate.', 'error'); return; }
+    const viewer = window.open('', '_blank');
+    if (!viewer) { notify('Allow pop-ups to view the candidate CV.', 'error'); return; }
+    setOpeningResume(true);
+    try {
+      let resume: Blob | undefined;
+      if (apiEnabled) {
+        const application = cycles.filter(row => row.candidate.id === candidate.id).sort((a, b) => b.cycle - a.cycle)[0];
+        if (!application) throw new Error('Add this candidate to the selected requirement before viewing the CV.');
+        resume = await apiBlob(`/api/requirements/${encodeURIComponent(requirement.id)}/candidates/${encodeURIComponent(application.id)}/resume`);
+      } else {
+        resume = await getDemoResume(candidate.id);
+        if (!resume && candidate.resumeDataUrl) { const response = await fetch(candidate.resumeDataUrl); resume = await response.blob(); }
+      }
+      if (!resume) throw new Error('The uploaded CV could not be found.');
+      const url = URL.createObjectURL(resume);
+      viewer.location.href = url;
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (error) {
+      viewer.close();
+      notify(error instanceof Error ? error.message : 'The candidate CV could not be opened.', 'error');
+    } finally { setOpeningResume(false); }
+  }
 
   async function add(candidate: Candidate) {
     setBusyId(candidate.id);
@@ -141,7 +184,7 @@ export default function CandidateMatching({ requirement, canEdit, onAdd }: { req
       <div className="rounded-xl bg-pink-50 px-4 py-2 text-sm text-pink-900"><b>{requirement.account}</b><small className="block">{requirement.reqCode}</small></div>
     </div>
     <div className="rounded-xl border border-pink-100 bg-pink-50/60 p-4"><div className="flex items-center gap-2 text-sm font-semibold text-[#0f1b3d]"><Sparkles size={16} className="text-pink-600"/>Requirement profile</div><div className="mt-3 grid gap-3 text-sm sm:grid-cols-3"><div><small className="block text-slate-500">Skills needed</small><b>{requirement.keySkills || 'Not listed'}</b></div><div><small className="block text-slate-500">Location</small><b>{requirement.workLocation || 'Not listed'}</b></div><div><small className="block text-slate-500">Experience</small><b>{requirement.experienceRange || 'Not listed'}</b></div></div></div>
-    <div className="flex flex-wrap items-center justify-between gap-3"><label className="relative block w-full max-w-xl"><Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/><input className="input w-full pl-9" placeholder="Search saved candidates by name, role, skill, or location" value={search} onChange={event => setSearch(event.target.value)}/></label>{canEdit && <button type="button" className="btn btn-secondary inline-flex items-center gap-2" disabled={addingSamples} onClick={() => void loadDemoProfiles()}><WandSparkles size={15}/>{addingSamples ? 'Adding sample profiles…' : 'Add demo match profiles'}</button>}</div>
+    <div className="grid gap-2 lg:grid-cols-[minmax(220px,1.7fr)_repeat(4,minmax(135px,1fr))]"><label className="relative"><Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/><input className="input w-full pl-9" placeholder="Search name, role, skill, or location" value={search} onChange={event => setSearch(event.target.value)}/></label><FancySelect className="input" aria-label="Filter matching candidates by experience" value={experienceFilter} onChange={event => setExperienceFilter(event.target.value)}><option value="any">Any experience</option><option value="0-2">0–2 years</option><option value="3-5">3–5 years</option><option value="6-8">6–8 years</option><option value="9+">9+ years</option></FancySelect><FancySelect className="input" aria-label="Filter matching candidates by location" value={locationFilter} onChange={event => setLocationFilter(event.target.value)}><option value="any">Any location</option>{matchLocations.map(value => <option key={value}>{value}</option>)}</FancySelect><FancySelect className="input" aria-label="Filter matching candidates by job" value={jobFilter} onChange={event => setJobFilter(event.target.value)}><option value="any">Any job</option>{matchJobs.map(value => <option key={value}>{value}</option>)}</FancySelect><FancySelect className="input" aria-label="Filter matching candidates by skill" value={skillFilter} onChange={event => setSkillFilter(event.target.value)}><option value="any">Any skill</option>{matchSkills.map(value => <option key={value}>{value}</option>)}</FancySelect></div><div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500"><span>{matches.length} matching {matches.length === 1 ? 'candidate' : 'candidates'} shown</span><div className="flex items-center gap-4"><button type="button" className="font-semibold text-pink-700 hover:underline" onClick={clearFilters}>Clear filters</button>{canEdit && <button type="button" className="btn btn-secondary inline-flex items-center gap-2" disabled={addingSamples} onClick={() => void loadDemoProfiles()}><WandSparkles size={15}/>{addingSamples ? 'Adding sample profiles…' : 'Add demo match profiles'}</button>}</div></div>
     <div className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600"><Sparkles size={14} className={analysisLabel.startsWith('AI-assisted') ? 'text-pink-600' : 'text-slate-400'}/><span>{analysisLabel}</span></div>
     {loading ? <p className="rounded-xl bg-slate-50 p-5 text-sm text-slate-500">Checking saved candidate profiles…</p> : matches.length ? <div className="space-y-3">{matches.map(match => {
       const { candidate, score, matchedSkills, missingSkills, current, experienceFit, locationFit, explanation, recommendation } = match;
@@ -161,7 +204,7 @@ export default function CandidateMatching({ requirement, canEdit, onAdd }: { req
       </article>;
     })}</div> : <div className="rounded-xl border border-dashed p-8 text-center"><BriefcaseBusiness className="mx-auto text-slate-400" size={25}/><h4 className="mt-2 font-semibold">No saved profiles match this search</h4><p className="mt-1 text-sm text-slate-500">Add demo match profiles, add candidates in the Pipeline tab, or import a spreadsheet to start building the candidate database.</p></div>}
     <p className="text-xs text-slate-500">AI or demo match scores are screening guides, not hiring decisions. Candidate names, contact details, resumes, and notes are not sent to the AI provider. Review every profile before sharing it with a client.</p>
-    {detailCandidate && <DetailDialog title="Candidate details" onClose={() => setDetailCandidate(null)}><DetailGrid items={[
+    {detailCandidate && <DetailDialog title="Candidate details" onClose={() => setDetailCandidate(null)}><div className="mb-4 flex flex-wrap items-center gap-3"><button type="button" className="btn btn-secondary inline-flex items-center gap-2" disabled={openingResume || !detailCandidate.resumeFileName} title={detailCandidate.resumeFileName ? 'Open the candidate PDF CV' : 'No CV uploaded for this candidate'} onClick={() => void viewResume(detailCandidate)}><FileText size={15}/>{openingResume ? 'Opening CV…' : 'View CV'}</button>{detailCandidate.resumeFileName ? <span className="text-xs text-slate-500">{detailCandidate.resumeFileName}</span> : <span className="text-xs text-slate-500">No CV uploaded for this candidate.</span>}</div><DetailGrid items={[
       ['Name', detailCandidate.fullName], ['Current job', detailCandidate.designation], ['Experience', detailCandidate.experienceYears == null ? '' : `${detailCandidate.experienceYears} years`], ['Location', detailCandidate.location], ['Email', detailCandidate.email], ['Phone', detailCandidate.phone], ['Skills', detailCandidate.skills?.join(', ')], ['Source', detailCandidate.source],
     ]}/></DetailDialog>}
     {showRequirementDetails && <DetailDialog title="Requirement details" onClose={() => setShowRequirementDetails(false)}><DetailGrid items={[
