@@ -9,7 +9,7 @@ import { REQ_STATUSES } from '../types';
 import { apiEnabled, apiRequest } from '../utils/api';
 import RequirementCandidates from './RequirementCandidates';
 import type { BusinessFlow } from '../utils/businessFlow';
-import BusinessFlowSwitch from '../components/BusinessFlowSwitch';
+import { formatDate } from '../utils/dateFormat';
 import RequirementCsvImport from './RequirementCsvImport';
 
 const TODAY = () => new Date().toISOString().slice(0, 10);
@@ -42,11 +42,12 @@ function deriveRequirementStatus(positions: PositionRecord[]) {
   return 'New';
 }
 
-export default function RequirementsPage({ flow = 'recruitment', onFlowChange }: { flow?: BusinessFlow; onFlowChange?: (flow: BusinessFlow) => void } = {}) {
+export default function RequirementsPage({ flow = 'recruitment' }: { flow?: BusinessFlow } = {}) {
   const { requirements, setRequirements, contacts, setContacts, activities, users, userName, canEdit, role, addAudit, refreshFromApi, lookups, notify } = useApp();
   const requirementStatuses = lookups.RequirementStatus?.length ? lookups.RequirementStatus : REQ_STATUSES;
   const canApproveStatus = role === 'Administrator' || role === 'BD Lead';
   const [activeFlow, setActiveFlow] = useState<'Staffing' | 'Tech solutions'>(flow === 'solutions' ? 'Tech solutions' : 'Staffing');
+  useEffect(() => setActiveFlow(flow === 'solutions' ? 'Tech solutions' : 'Staffing'), [flow]);
   useEffect(() => setActiveFlow(flow === 'solutions' ? 'Tech solutions' : 'Staffing'), [flow]);
   const [expanded, setExpanded] = useState('');
   const [movingRequirementId, setMovingRequirementId] = useState('');
@@ -212,9 +213,6 @@ export default function RequirementsPage({ flow = 'recruitment', onFlowChange }:
   return <div className="requirements-page">
     <PageTitle title="Requirements" sub="Choose the work type to see its requirements and follow the right workflow." action={<div className="flex flex-wrap items-center gap-2"><span className="admin-demo-pill">{visibleRequirements.length} REQUIREMENTS</span>{canEdit && <button type="button" className="btn-ghost" onClick={() => setShowCsvImport(open => !open)}><FileSpreadsheet size={15}/>{showCsvImport ? 'Close CSV import' : 'Import CSV'}</button>}</div>} />
 
-    <nav className="mb-4 flex flex-wrap gap-2" aria-label="Requirement workflow">
-      <BusinessFlowSwitch value={activeFlow === 'Staffing' ? 'recruitment' : 'solutions'} ariaLabel="Requirement workstream" labels={{ recruitment: 'Staffing & recruitment', solutions: 'Tech solutions' }} onChange={nextFlow => { const flowName = nextFlow === 'recruitment' ? 'Staffing' : 'Tech solutions'; setActiveFlow(flowName); onFlowChange?.(nextFlow); setForm(current => ({ ...current, requirementType: flowName === 'Staffing' ? 'Staffing' : 'Technical' })); }} />
-    </nav>
     <p className="mb-4 rounded-xl border border-pink-100 bg-pink-50/50 px-4 py-3 text-sm text-slate-600">{activeFlow === 'Staffing' ? 'Manage role details, candidate submissions, interviews, offers, and joining.' : 'Capture business or technical needs for the same client. Qualified opportunities continue in the Tech solutions section of the Client workspace.'}</p>
 
     {showCsvImport && canEdit && <div className="mb-5"><RequirementCsvImport flow={activeFlow === 'Staffing' ? 'recruitment' : 'solutions'}/></div>}

@@ -1,6 +1,7 @@
 import { FancySelect } from '../components/FancySelect';
 import { useEffect, useState } from 'react';
 import { PageTitle } from '../components/ui';
+import DataGrid, { type GridColumn } from '../components/DataGrid';
 import { useApp } from '../store/AppContext';
 import { apiEnabled, apiRequest } from '../utils/api';
 
@@ -13,14 +14,17 @@ export default function AdminPage() {
   const [recipients, setRecipients] = useState(''); const [name, setName] = useState(''); const [email, setEmail] = useState(''); const [role, setRole] = useState('User');
   const [notificationStatus, setNotificationStatus] = useState<{ emailConfigured: boolean; dailySummary: string; weeklySummary: string } | null>(null);
   const [message, setMessage] = useState('');
+  const [usersLoading, setUsersLoading] = useState(apiEnabled);
   async function load() {
     if (!apiEnabled) return;
+    setUsersLoading(true);
     try {
       const [people, recipientData, notificationInfo] = await Promise.all([
         apiRequest<ApiUser[]>('/api/admin/users'), apiRequest<{ emails: string[] }>('/api/admin/notification-recipients'), apiRequest<{ emailConfigured: boolean; dailySummary: string; weeklySummary: string }>('/api/admin/notification-status'),
       ]);
       setApiUsers(people); setUsers(people.map(user => ({ id: user.id, email: user.email, name: user.fullName, role: (user.role === 'BDLead' ? 'BD Lead' : user.role) as 'Administrator' | 'BD Lead' | 'User' | 'Leader', isActive: user.isActive }))); setRecipients(recipientData.emails.join(', ')); setNotificationStatus(notificationInfo);
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Administration data could not be loaded.'); }
+    finally { setUsersLoading(false); }
   }
   useEffect(() => { void load(); }, []);
   if (!canAdmin) return <section className="card p-6"><h1 className="text-xl font-semibold">Administrator access required</h1><p className="mt-2 text-muted">Only administrators can manage CRM users and shared settings.</p></section>;
@@ -48,15 +52,22 @@ export default function AdminPage() {
     catch (error) { setMessage(error instanceof Error ? error.message : 'Could not send the weekly report.'); }
   }
 
+  const userColumns: GridColumn<ApiUser>[] = [
+    {id:'name',label:'Name',render:user=>user.fullName,sortValue:user=>user.fullName,searchable:user=>user.fullName},
+    {id:'email',label:'Email',render:user=>user.email,sortValue:user=>user.email,searchable:user=>user.email},
+    {id:'role',label:'Role',render:user=><FancySelect className="input" aria-label={`Role for ${user.fullName}`} value={user.role} onChange={event=>void updateUser(user,{role:event.target.value})}>{roles.map(item=><option key={item} value={item}>{item==='BDLead'?'BD Lead':item}</option>)}</FancySelect>,sortValue:user=>user.role},
+    {id:'access',label:'Access',render:user=>user.isActive?'Active':'Inactive',sortValue:user=>user.isActive?'Active':'Inactive',filter:{group:'Access',value:user=>user.isActive?'Active':'Inactive'}},
+  ];
+
   if (!apiEnabled) {
     const team = Array.from(new Set(contacts.map(contact => contact.bdOwner)));
     return <div className="space-y-4"><PageTitle title="Administration" sub="Demo sample only. Connect the FastAPI service to manage shared users."/><section className="card p-5"><h2 className="font-semibold">Demo personas</h2><div className="mt-3 grid gap-2 sm:grid-cols-2">{users.map(user=><div className="rounded-lg border p-3" key={user.email}><b>{user.name}</b><p className="text-sm text-muted">{user.email} · {user.role}</p></div>)}</div><p className="mt-4 text-sm text-muted">{team.length} BD owners are present in the sample data.</p></section></div>;
   }
 
   return <div className="space-y-4"><PageTitle title="Administration" sub="Manage access and leadership report recipients."/>{message&&<p role="status" className="rounded-lg border p-3 text-sm">{message}</p>}
-    <form onSubmit={createUser} className="card grid gap-3 p-5 md:grid-cols-4"><div className="md:col-span-4"><h2 className="font-semibold">Add a team member</h2><p className="text-xs text-muted">They receive a one-time password setup link that expires in 30 minutes.</p></div><input className="input" required placeholder="Full name" value={name} onChange={event=>setName(event.target.value)}/><input className="input" type="email" required placeholder="Work email" value={email} onChange={event=>setEmail(event.target.value)}/><FancySelect className="input" value={role} onChange={event=>setRole(event.target.value)}>{roles.map(item=><option key={item}>{item}</option>)}</FancySelect><button className="btn">Create user</button></form>
-    <section className="card overflow-x-auto p-5"><h2 className="mb-3 font-semibold">Users and role access</h2><table className="w-full text-sm"><thead><tr className="border-b text-left text-muted"><th className="p-2">Name</th><th className="p-2">Email</th><th className="p-2">Role</th><th className="p-2">Access</th><th className="p-2">Actions</th></tr></thead><tbody>{apiUsers.map(user=><tr className="border-b" key={user.id}><td className="p-2">{user.fullName}</td><td className="p-2">{user.email}</td><td className="p-2"><FancySelect className="input" value={user.role} onChange={event=>void updateUser(user,{role:event.target.value})}>{roles.map(item=><option key={item}>{item}</option>)}</FancySelect></td><td className="p-2">{user.isActive?'Active':'Inactive'}</td><td className="p-2"><div className="flex flex-wrap gap-1"><button className="btn-ghost" onClick={()=>void updateUser(user,{isActive:!user.isActive})}>{user.isActive?'Deactivate':'Activate'}</button><button className="btn-ghost" disabled={!user.isActive} onClick={()=>void resetPassword(user)}>Send reset link</button></div></td></tr>)}</tbody></table></section>
-    <div className="grid gap-4 lg:grid-cols-2">
-      <section className="card p-5"><h2 className="font-semibold">Email notifications</h2><p className="mt-1 text-sm text-muted">Daily team summary: {notificationStatus?.dailySummary ?? '09:00 Asia/Kolkata'}. Leadership digest: {notificationStatus?.weeklySummary ?? 'Monday 09:00 Asia/Kolkata'}.</p><p className={`mt-2 text-sm ${notificationStatus?.emailConfigured ? 'text-emerald-700' : 'text-amber-700'}`}>{notificationStatus?.emailConfigured ? 'Email provider is configured.' : 'Email delivery is not configured. Add SMTP_HOST, SMTP_FROM, SMTP_USERNAME, and SMTP_PASSWORD to the backend environment to enable email.'}</p><form onSubmit={saveRecipients}><label className="mt-3 block text-sm">Leadership digest recipients<textarea className="input mt-1 min-h-28" value={recipients} onChange={event=>setRecipients(event.target.value)} placeholder="leader@company.com, director@company.com"/></label><div className="mt-3 flex flex-wrap gap-2"><button className="btn">Save recipients</button><button type="button" className="btn-secondary" onClick={()=>void sendWeeklyReport()}>Send report now</button></div></form></section></div>
+    <form id="add-team-member" onSubmit={createUser} className="card grid gap-3 p-5 md:grid-cols-4"><div className="md:col-span-4"><h2 className="font-semibold">Add a team member</h2><p className="text-xs text-muted">They receive a one-time password setup link that expires in 30 minutes.</p></div><label className="text-sm text-muted">Full name<input className="input mt-1" required placeholder="e.g. Rohan Mehta" value={name} onChange={event=>setName(event.target.value)}/></label><label className="text-sm text-muted">Work email<input className="input mt-1" type="email" required placeholder="name@company.com" value={email} onChange={event=>setEmail(event.target.value)}/></label><label className="text-sm text-muted">Role<FancySelect className="input mt-1" value={role} onChange={event=>setRole(event.target.value)}>{roles.map(item=><option key={item} value={item}>{item==='BDLead'?'BD Lead':item}</option>)}</FancySelect></label><button className="btn self-end">Create user</button></form>
+    <section className="space-y-2"><h2 className="px-1 font-semibold">Users and role access</h2><DataGrid tableId="administration-users" rows={apiUsers} columns={userColumns} loading={usersLoading} statusLabel="Filter" statusGroups={['Access']} addLabel="Add team member" onAdd={()=>document.getElementById('add-team-member')?.scrollIntoView({behavior:'smooth',block:'center'})} emptyText="No team members are available." rowActions={user=><><button type="button" onClick={()=>{if(user.isActive&&!window.confirm('Deactivate this user?'))return;void updateUser(user,{isActive:!user.isActive})}}>{user.isActive?'Deactivate user':'Activate user'}</button><button type="button" disabled={!user.isActive} onClick={()=>void resetPassword(user)}>Send reset link</button></>} /></section>
+    <div className="grid gap-4">
+      <section className="card p-5"><h2 className="font-semibold">Email notifications</h2><p className="mt-1 text-sm text-muted">Daily team summary: {notificationStatus?.dailySummary ?? '09:00 Asia/Kolkata'}. Leadership digest: {notificationStatus?.weeklySummary ?? 'Monday 09:00 Asia/Kolkata'}.</p><p className={`mt-2 text-sm ${notificationStatus?.emailConfigured ? 'text-emerald-700' : 'text-amber-700'}`}>{notificationStatus?.emailConfigured ? 'Email provider is configured.' : 'Email is not connected yet. Ask your IT team to connect the company’s email account. Daily team summaries and the Monday digest can then be sent.'}</p><form onSubmit={saveRecipients}><label className="mt-3 block text-sm">Leadership digest recipients<textarea className="input mt-1 min-h-28" value={recipients} onChange={event=>setRecipients(event.target.value)} placeholder="leader@company.com, director@company.com"/></label><div className="mt-3 flex flex-wrap gap-2"><button className="btn">Save recipients</button><button type="button" className="btn-secondary" onClick={()=>void sendWeeklyReport()}>Send report now</button></div></form></section></div>
   </div>;
 }

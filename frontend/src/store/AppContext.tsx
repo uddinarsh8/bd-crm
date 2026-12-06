@@ -30,6 +30,7 @@ interface Ctx {
   readOnly: boolean;
   apiMode: boolean;
   dataLoading: boolean;
+  connectionLost: boolean;
   refreshFromApi: (forRole?: Role) => Promise<void>;
   lookups: Record<string, string[]>;
   recentContactIds: string[];
@@ -96,6 +97,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [notice, setNotice] = useState<{ id: number; message: string; tone: 'success' | 'error' | 'info' } | null>(null);
   const [noticeLeaving, setNoticeLeaving] = useState(false);
   const [dataLoading, setDataLoading] = useState(() => Boolean(apiEnabled && sessionStorage.getItem(apiTokenKey)));
+  const [connectionLost, setConnectionLost] = useState(false);
   const hasLoadedApiData = useRef(false);
   const notify = (message: string, tone: 'success' | 'error' | 'info' = 'success') => {
     const id = Date.now(); setNoticeLeaving(false); setNotice({ id, message, tone });
@@ -131,6 +133,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (forRole === 'Marketing') {
       setAccounts([]); setContacts([]); setActivities([]); setTasks([]); setRequirements([]);
       setUsers([]); setRecentContactIds([]); setLookups(DEFAULT_LOOKUPS);
+      setConnectionLost(false);
       hasLoadedApiData.current = true;
       return;
     }
@@ -167,8 +170,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setUsers(owners.map(owner => ({ id: String(owner.id), email: String(owner.email), name: String(owner.fullName), role: (owner.role === 'BDLead' ? 'BD Lead' : String(owner.role)) as Role, isActive: Boolean(owner.isActive) })));
     }
     hasLoadedApiData.current = true;
+    setConnectionLost(false);
+    } catch (error) {
+      setConnectionLost(true);
+      throw error;
     } finally {
-      if (firstLoad) setDataLoading(false);
+      // Keep first-load skeletons visible after a failed request; the connection banner
+      // offers retry, and the UI must not turn unavailable data into misleading zeroes.
+      if (firstLoad && hasLoadedApiData.current) setDataLoading(false);
     }
   };
 
@@ -207,8 +216,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     role, setRole, userName: apiEnabled ? sessionStorage.getItem('bdcrm-api-name') || NAMES[role] : sessionStorage.getItem('bdcrm-demo-name') || NAMES[role], notify, accounts, setAccounts, users, setUsers,
     contacts, setContacts, activities, setActivities, tasks, setTasks,
     requirements, setRequirements, auditEntries, setAuditEntries, addAudit, resetDemo,
-    canEdit: role !== 'Leader' && role !== 'Marketing', canAdmin: role === 'Administrator', readOnly: role === 'Leader' || role === 'Marketing', apiMode: apiEnabled, dataLoading, refreshFromApi, lookups, recentContactIds, setRecentContactIds,
-  }), [role, accounts, users, contacts, activities, tasks, requirements, auditEntries, lookups, recentContactIds, dataLoading]);
+    canEdit: role !== 'Leader' && role !== 'Marketing', canAdmin: role === 'Administrator', readOnly: role === 'Leader' || role === 'Marketing', apiMode: apiEnabled, dataLoading, connectionLost, refreshFromApi, lookups, recentContactIds, setRecentContactIds,
+  }), [role, accounts, users, contacts, activities, tasks, requirements, auditEntries, lookups, recentContactIds, dataLoading, connectionLost]);
 
   return <AppCtx.Provider value={value}>{children}{notice && <div className={`app-toast toast-${notice.tone} ${noticeLeaving ? 'toast-leaving' : ''}`} role={notice.tone === 'error' ? 'alert' : 'status'}><span>{notice.message}</span><button aria-label="Dismiss notification" onClick={dismissNotice}>×</button></div>}</AppCtx.Provider>;
 }
