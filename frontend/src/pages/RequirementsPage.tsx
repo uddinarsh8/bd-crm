@@ -1,16 +1,22 @@
 import { FancySelect } from '../components/FancySelect';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FileSpreadsheet, Inbox } from 'lucide-react';
+import { ArrowRight, BriefcaseBusiness, CalendarDays, ChevronDown, CircleDollarSign, Clock3, FileSpreadsheet, Filter, Inbox, MapPin, MoreVertical, Plus, Search, Tag, UsersRound, X } from 'lucide-react';
 import { PageTitle } from '../components/ui';
 import { useApp } from '../store/AppContext';
 import type { EngagementType, PositionRecord, PositionStatus, Requirement } from '../types';
-import { REQ_STATUSES } from '../types';
 import { apiEnabled, apiRequest } from '../utils/api';
 import RequirementCandidates from './RequirementCandidates';
 import type { BusinessFlow } from '../utils/businessFlow';
 import { formatDate } from '../utils/dateFormat';
 import RequirementCsvImport from './RequirementCsvImport';
+
+type RequirementCycleSummary = {
+  requirementId: string;
+  stage: string;
+  status: string;
+  history?: Array<{ stage: string; interviewAt?: string }>;
+};
 
 const TODAY = () => new Date().toISOString().slice(0, 10);
 const money = (value: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(value || 0);
@@ -43,11 +49,9 @@ function deriveRequirementStatus(positions: PositionRecord[]) {
 }
 
 export default function RequirementsPage({ flow = 'recruitment' }: { flow?: BusinessFlow } = {}) {
-  const { requirements, setRequirements, contacts, setContacts, activities, users, userName, canEdit, role, addAudit, refreshFromApi, lookups, notify } = useApp();
-  const requirementStatuses = lookups.RequirementStatus?.length ? lookups.RequirementStatus : REQ_STATUSES;
+  const { requirements, setRequirements, contacts, setContacts, activities, users, userName, canEdit, role, addAudit, refreshFromApi, notify } = useApp();
   const canApproveStatus = role === 'Administrator' || role === 'BD Lead';
   const [activeFlow, setActiveFlow] = useState<'Staffing' | 'Tech solutions'>(flow === 'solutions' ? 'Tech solutions' : 'Staffing');
-  useEffect(() => setActiveFlow(flow === 'solutions' ? 'Tech solutions' : 'Staffing'), [flow]);
   useEffect(() => setActiveFlow(flow === 'solutions' ? 'Tech solutions' : 'Staffing'), [flow]);
   const [expanded, setExpanded] = useState('');
   const [movingRequirementId, setMovingRequirementId] = useState('');
@@ -55,6 +59,14 @@ export default function RequirementsPage({ flow = 'recruitment' }: { flow?: Busi
   const [requirementDrafts, setRequirementDrafts] = useState<Record<string, Requirement>>({});
   const [marginTouched, setMarginTouched] = useState(false);
   const [showCsvImport, setShowCsvImport] = useState(false);
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusTab, setStatusTab] = useState('All Requirements');
+  const [sortOrder, setSortOrder] = useState('newest');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [accountFilter, setAccountFilter] = useState('');
+  const [ownerFilter, setOwnerFilter] = useState('');
+  const [cycleSummaries, setCycleSummaries] = useState<RequirementCycleSummary[]>([]);
   const [marginDefaults, setMarginDefaults] = useState<Record<string, string>>({ Contract: '20', 'Permanent hire': '20', 'Project/RPO': '20' });
   const [form, setForm] = useState({ contactId: contacts[0]?.id || '', meetingId: '', bdOwner: userName, requirementType: 'Staffing' as 'Staffing'|'Business'|'Technical', businessNeeds: '', commercialExpectations: '', technicalStack: '', technicalSpecifications: '', technicalDeliverables: '', roleTitle: '', keySkills: '', positions: '1', experienceRange: '', workLocation: contacts[0]?.location || 'Bangalore', engagementType: 'Contract' as EngagementType, monthlyBillRate: '', durationMonths: '12', feePerHire: '', projectValue: '', expectedMarginPercent: '20', summary: '' });
   useEffect(() => {
@@ -78,6 +90,49 @@ export default function RequirementsPage({ flow = 'recruitment' }: { flow?: Busi
     const row = totals(requirement);
     return { potential: sum.potential + row.potential, expected: sum.expected + row.expectedBottomLine, realised: sum.realised + row.realised, realisedBottomLine: sum.realisedBottomLine + row.realisedBottomLine };
   }, { potential: 0, expected: 0, realised: 0, realisedBottomLine: 0 }), [visibleRequirements]);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      if (apiEnabled) {
+        const responses = await Promise.all(visibleRequirements.map(requirement => apiRequest<RequirementCycleSummary[]>(`/api/requirements/${requirement.id}/candidates`).catch(() => [])));
+        if (active) setCycleSummaries(responses.flat());
+        return;
+      }
+      try {
+        const rows = JSON.parse(localStorage.getItem('bdcrm-candidate-applications-v1') || '[]') as RequirementCycleSummary[];
+        if (active) setCycleSummaries(rows.filter(row => visibleRequirements.some(requirement => requirement.id === row.requirementId)));
+      } catch { if (active) setCycleSummaries([]); }
+    };
+    void load();
+    return () => { active = false; };
+  }, [visibleRequirements]);
+
+  const statusTabs = [
+    { label: 'All Requirements', count: visibleRequirements.length },
+    { label: 'New', count: visibleRequirements.filter(item => item.status === 'New').length },
+    { label: 'In Progress', count: visibleRequirements.filter(item => !['New', 'Closed Won', 'Closed Lost', 'Hired', 'Closed'].includes(item.status)).length },
+    { label: 'Hired', count: visibleRequirements.filter(item => ['Closed Won', 'Hired'].includes(item.status)).length },
+    { label: 'Closed', count: visibleRequirements.filter(item => ['Closed Lost', 'Closed'].includes(item.status)).length },
+  ];
+  const filteredRequirements = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    const rows = visibleRequirements.filter(item => {
+      const matchesStatus = statusTab === 'All Requirements'
+        || (statusTab === 'New' && item.status === 'New')
+        || (statusTab === 'In Progress' && !['New', 'Closed Won', 'Closed Lost', 'Hired', 'Closed'].includes(item.status))
+        || (statusTab === 'Hired' && ['Closed Won', 'Hired'].includes(item.status))
+        || (statusTab === 'Closed' && ['Closed Lost', 'Closed'].includes(item.status));
+      const searchText = `${item.reqCode} ${item.roleTitle} ${item.account} ${item.workLocation} ${item.keySkills} ${item.raisedBy} ${item.bdOwner}`.toLowerCase();
+      return matchesStatus && (!query || searchText.includes(query)) && (!accountFilter || item.account === accountFilter) && (!ownerFilter || item.bdOwner === ownerFilter);
+    });
+    return rows.sort((a, b) => sortOrder === 'oldest' ? a.dateReceived.localeCompare(b.dateReceived)
+      : sortOrder === 'title' ? a.roleTitle.localeCompare(b.roleTitle)
+      : sortOrder === 'value' ? totals(b).potential - totals(a).potential
+      : b.dateReceived.localeCompare(a.dateReceived));
+  }, [visibleRequirements, searchQuery, statusTab, accountFilter, ownerFilter, sortOrder]);
+  const accountsForFilter = [...new Set(visibleRequirements.map(item => item.account).filter(Boolean))].sort();
+  const ownersForFilter = [...new Set(visibleRequirements.map(item => item.bdOwner).filter(Boolean))].sort();
 
   async function createRequirement(event: React.FormEvent) {
     event.preventDefault();
@@ -209,19 +264,23 @@ export default function RequirementsPage({ flow = 'recruitment' }: { flow?: Busi
 
   const estimate = form.engagementType === 'Contract' ? Number(form.positions) * Number(form.monthlyBillRate) * Number(form.durationMonths)
     : form.engagementType === 'Permanent hire' ? Number(form.positions) * Number(form.feePerHire) : Number(form.projectValue);
+  const revenueMetrics: Array<{ label: string; value: number; icon: typeof CircleDollarSign; tone: string }> = [
+    { label: 'Potential Revenue', value: total.potential, icon: CircleDollarSign, tone: 'rose' },
+    ...(role === 'User' ? [] : [{ label: 'Expected Bottom Line', value: total.expected, icon: BriefcaseBusiness, tone: 'blue' }]),
+    { label: 'Realised Revenue', value: total.realised, icon: Clock3, tone: 'green' },
+    ...(role === 'User' ? [] : [{ label: 'Realised Bottom Line', value: total.realisedBottomLine, icon: CircleDollarSign, tone: 'violet' }]),
+  ];
 
-  return <div className="requirements-page">
-    <PageTitle title="Requirements" sub="Choose the work type to see its requirements and follow the right workflow." action={<div className="flex flex-wrap items-center gap-2"><span className="admin-demo-pill">{visibleRequirements.length} REQUIREMENTS</span>{canEdit && <button type="button" className="btn-ghost" onClick={() => setShowCsvImport(open => !open)}><FileSpreadsheet size={15}/>{showCsvImport ? 'Close CSV import' : 'Import CSV'}</button>}</div>} />
-
-    <p className="mb-4 rounded-xl border border-pink-100 bg-pink-50/50 px-4 py-3 text-sm text-slate-600">{activeFlow === 'Staffing' ? 'Manage role details, candidate submissions, interviews, offers, and joining.' : 'Capture business or technical needs for the same client. Qualified opportunities continue in the Tech solutions section of the Client workspace.'}</p>
+  return <div className="requirements-page requirements-redesign">
+    <PageTitle title="Requirements" sub="Manage role details, candidate submissions, interviews, offers and joining." action={<div className="requirements-page-actions">{canEdit && <button type="button" className="btn-ghost" onClick={() => setShowCsvImport(open => !open)}><FileSpreadsheet size={16}/>{showCsvImport ? 'Close CSV import' : 'Import CSV'}</button>}{canEdit && <button type="button" className="btn requirements-add-button" onClick={() => setShowCreateForm(open => !open)}><Plus size={17}/>{showCreateForm ? 'Close form' : 'Add Requirement'}</button>}</div>} />
 
     {showCsvImport && canEdit && <div className="mb-5"><RequirementCsvImport flow={activeFlow === 'Staffing' ? 'recruitment' : 'solutions'}/></div>}
 
-    {activeFlow === 'Staffing' && <div className="grid gap-3 md:grid-cols-4 mb-5">
-      {[["Potential revenue", total.potential], ...(role === 'User' ? [] : [["Expected bottom line", total.expected] as [string, number]]), ["Realised revenue", total.realised], ...(role === 'User' ? [] : [["Realised bottom line", total.realisedBottomLine] as [string, number]])].map(([label, value]) => <div className="card p-4" key={String(label)}><div className="text-xs uppercase tracking-wide text-muted">{label}</div><b className="mt-2 block text-xl">{money(Number(value))}</b></div>)}
+    {activeFlow === 'Staffing' && <div className="requirements-metrics">
+      {revenueMetrics.map(({ label, value, icon: Icon, tone }) => <div className={`requirements-metric requirements-metric-${tone}`} key={label}><span className="requirements-metric-icon"><Icon size={20}/></span><div><span className="requirements-metric-label">{label}</span><b>{money(value)}</b></div></div>)}
     </div>}
 
-    {canEdit && <details className="card mb-5 p-5"><summary className="cursor-pointer font-semibold">+ Add a requirement</summary>
+    {canEdit && showCreateForm && <details open className="card mb-5 p-5"><summary className="cursor-pointer font-semibold">+ Add a requirement</summary>
       <form className="mt-4 grid gap-3 md:grid-cols-2" onSubmit={createRequirement}>
         <div className="md:col-span-2 space-y-2"><label className="block text-sm font-medium">Work type</label><FancySelect className="input w-full" value={form.requirementType} onChange={event=>setForm(current=>({...current,requirementType:event.target.value as typeof current.requirementType}))}>{activeFlow === 'Staffing' ? <option value="Staffing">Staffing &amp; recruitment</option> : <><option value="Business">Technology solution — business need</option><option value="Technical">Technology solution — technical scope</option></>}</FancySelect><p className="rounded-lg bg-slate-50 p-3 text-sm text-muted">Staffing creates a candidate pipeline for this client. A technology solution captures the client need here, then the qualified opportunity is managed in Tech solutions using the same account and stakeholder records.</p></div>
         <FancySelect className="input" required value={form.contactId} onChange={event => { const contact = contacts.find(item => item.id === event.target.value); setForm(current => ({ ...current, contactId: event.target.value, workLocation: contact?.location || current.workLocation })); }}><option value="">Stakeholder who raised it</option>{contacts.map(contact => <option key={contact.id} value={contact.id}>{contact.fullName} · {contact.account}</option>)}</FancySelect>
@@ -245,21 +304,34 @@ export default function RequirementsPage({ flow = 'recruitment' }: { flow?: Busi
       </form>
     </details>}
 
-    <div className="requirements-board">{requirementStatuses.map(status => {
-      const items = visibleRequirements.filter(requirement => requirement.status === status);
-      return <section className="requirement-column" key={status}><div className="requirement-column-head"><span>{status}</span><b>{items.length}</b></div><div className="requirement-cards">{items.map(requirement => {
+    <section className="requirements-browser">
+      <div className="requirements-browser-toolbar">
+        <div className="requirements-status-tabs">{statusTabs.map(tab => <button type="button" key={tab.label} className={statusTab === tab.label ? 'is-active' : ''} onClick={() => setStatusTab(tab.label)}>{tab.label} <span>{tab.count}</span></button>)}</div>
+        <div className="requirements-controls"><label className="requirements-search"><Search size={17}/><input value={searchQuery} onChange={event => setSearchQuery(event.target.value)} placeholder="Search requirements..." aria-label="Search requirements" /></label><div className="requirements-filter-wrap"><button type="button" className={`btn-ghost ${filtersOpen ? 'is-open' : ''}`} onClick={() => setFiltersOpen(open => !open)}><Filter size={16}/> Filter <ChevronDown size={14}/></button>{filtersOpen && <div className="requirements-filter-popover"><label>Company<FancySelect className="input" value={accountFilter} onChange={event => setAccountFilter(event.target.value)}><option value="">All companies</option>{accountsForFilter.map(value => <option key={value}>{value}</option>)}</FancySelect></label><label>Owner<FancySelect className="input" value={ownerFilter} onChange={event => setOwnerFilter(event.target.value)}><option value="">All owners</option>{ownersForFilter.map(value => <option key={value}>{value}</option>)}</FancySelect></label><button type="button" className="requirements-clear-filter" onClick={() => { setAccountFilter(''); setOwnerFilter(''); }}>Clear filters</button></div>}</div><label className="requirements-sort"><span className="sr-only">Sort requirements</span><FancySelect className="input" value={sortOrder} onChange={event => setSortOrder(event.target.value)}><option value="newest">Newest First</option><option value="oldest">Oldest First</option><option value="title">Title A–Z</option><option value="value">Highest Value</option></FancySelect><ChevronDown size={14}/></label></div>
+      </div>
+      <div className="requirements-table-wrap"><div className="requirements-table-head"><span>Title &amp; Details</span><span>Profiles Shared</span><span>Interviews</span><span>Offer Made</span><span>Status</span><span>Actions</span></div>
+      <div className="requirements-list">{filteredRequirements.map(requirement => {
         const summary = totals(requirement);
-        return <article className={`requirement-card ${movingRequirementId === requirement.id ? 'stage-moved' : ''}`} key={requirement.id}>
-          <button className="w-full text-left" onClick={() => setExpanded(expanded === requirement.id ? '' : requirement.id)}><div className="requirement-card-code">{requirement.reqCode}<span>{requirement.requirementType||'Staffing'} · {requirement.positions} positions</span></div><h3>{requirement.roleTitle}</h3><p>{requirement.account} <i /> {requirement.workLocation}</p><div className="requirement-raised">Raised by <b>{requirement.raisedBy}</b></div><div className="mt-2 text-xs text-muted">{requirement.engagementType || requirement.requirementType || 'Staffing'} · Potential {money(summary.potential)} · Joined {summary.joined}/{requirement.positions}</div></button>
-          {canApproveStatus && <FancySelect aria-label={`Put ${requirement.reqCode} on hold or resume`} className="input requirement-status mt-2" value={requirement.status === 'On Hold' ? 'On Hold' : 'Resume'} onChange={event => changeRequirementStatus(requirement, event.target.value)}><option value="Resume">{requirement.status === 'On Hold' ? 'Resume to derived stage' : `Stage: ${requirement.status} (from positions)`}</option>{requirement.status !== 'On Hold' && <option value="On Hold">Put on hold</option>}</FancySelect>}
+        const cycles = cycleSummaries.filter(cycle => cycle.requirementId === requirement.id);
+        const profilesShared = cycles.length || (requirement.positionsData || []).filter(position => position.candidateName || position.status !== 'Open').length;
+        const interviewCount = cycles.filter(cycle => /interview|\bl[123]\b/i.test(cycle.stage) || cycle.history?.some(item => /interview|\bl[123]\b/i.test(item.stage))).length || (requirement.positionsData || []).filter(position => ['Interviewing', 'Offered', 'Joined'].includes(position.status)).length;
+        const offersCount = cycles.filter(cycle => /offer|selected|onboarded/i.test(`${cycle.stage} ${cycle.status}`)).length || (requirement.positionsData || []).filter(position => ['Offered', 'Joined'].includes(position.status)).length;
+        const statusClass = ['Closed Won', 'Hired'].includes(requirement.status) ? 'hired' : ['Closed Lost', 'Closed'].includes(requirement.status) ? 'closed' : requirement.status === 'New' ? 'new' : 'progress';
+        return <article className={`requirements-table-row ${movingRequirementId === requirement.id ? 'stage-moved' : ''}`} key={requirement.id}>
+          <button className="requirements-title-cell" onClick={() => setExpanded(requirement.id)}><span className="requirements-row-icon"><BriefcaseBusiness size={20}/></span><span className="requirements-title-copy"><b>{requirement.roleTitle}</b><span>{requirement.reqCode} / {requirement.account}</span><span className="requirements-detail-tags">{requirement.workLocation && <i><MapPin size={12}/>{requirement.workLocation}</i>}{requirement.experienceRange && <i><BriefcaseBusiness size={12}/>{requirement.experienceRange}</i>}{requirement.keySkills && <i><Tag size={12}/>{requirement.keySkills}</i>}</span><small>Posted by: {requirement.bdOwner || requirement.raisedBy}{requirement.dateReceived ? ` | ${formatDate(requirement.dateReceived)}` : ''}</small></span></button>
+          <div className="requirements-data-cell"><b>{profilesShared} <UsersRound size={16}/></b><button type="button" onClick={() => setExpanded(requirement.id)}>View candidates <ArrowRight size={13}/></button></div>
+          <div className="requirements-data-cell"><b><CalendarDays size={16}/>{interviewCount}</b><span>{interviewCount ? 'Scheduled / completed' : 'No interviews yet'}</span></div>
+          <div className="requirements-data-cell"><b><FileSpreadsheet size={16}/>{offersCount}</b><span>{offersCount ? 'Offer activity' : 'No offers yet'}</span></div>
+          <div className="requirements-status-cell"><span className={`requirements-status-pill ${statusClass}`}>{requirement.status === 'Closed Won' ? 'Hired' : requirement.status === 'Closed Lost' ? 'Closed' : requirement.status === 'New' ? 'New' : requirement.status}</span>{canApproveStatus && <FancySelect aria-label={`Put ${requirement.reqCode} on hold or resume`} className="input requirement-status" value={requirement.status === 'On Hold' ? 'On Hold' : 'Resume'} onChange={event => changeRequirementStatus(requirement, event.target.value)}><option value="Resume">{requirement.status === 'On Hold' ? 'Resume to derived stage' : `Stage: ${requirement.status}`}</option>{requirement.status !== 'On Hold' && <option value="On Hold">Put on hold</option>}</FancySelect>}</div>
+          <div className="requirements-actions-cell"><button type="button" className="requirements-more-button" aria-label={`View ${requirement.reqCode} details`} onClick={() => setExpanded(requirement.id)}><MoreVertical size={19}/></button></div>
           {expanded === requirement.id && createPortal(<div className="requirement-detail-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setExpanded(''); }}><section className="requirement-detail-panel" role="dialog" aria-modal="true" aria-label={`Requirement ${requirement.reqCode}`}><div className="requirement-detail-heading"><div><div className="import-eyebrow">{requirement.reqCode} · {requirement.account}</div><h2>{requirement.roleTitle}</h2><p>{requirement.positions} positions · {requirement.workLocation} · Raised by {requirement.raisedBy}</p></div><button className="icon-button" aria-label="Close requirement details" onClick={() => setExpanded('')}>×</button></div><div className="mt-4 space-y-4"><div className="grid grid-cols-2 gap-3 text-sm">{role !== 'User' && <span>Expected bottom line <b>{money(summary.expectedBottomLine)}</b></span>}<span>Realised revenue <b>{money(summary.realised)}</b></span>{role !== 'User' && <span>Realised bottom line <b>{money(summary.realisedBottomLine)}</b></span>}<span>Source meeting <b>{activities.find(activity => activity.id === requirement.sourceMeeting)?.meetingLevel || requirement.sourceMeeting}</b></span></div>
             {canEdit && <><button type="button" className="btn-ghost" onClick={() => editRequirement(requirement)}>{requirementDrafts[requirement.id] ? 'Cancel requirement edit' : 'Edit requirement and value'}</button>{requirementDrafts[requirement.id] && (() => { const draft = requirementDrafts[requirement.id]; return <div className="grid gap-2 rounded-xl border bg-slate-50 p-3 sm:grid-cols-2"><input className="input" aria-label="Role title" value={draft.roleTitle} onChange={event => changeRequirementDraft(requirement, { roleTitle: event.target.value })} /><input className="input" aria-label="Key skills" value={draft.keySkills} placeholder="Key skills" onChange={event => changeRequirementDraft(requirement, { keySkills: event.target.value })} />{(draft.requirementType || 'Staffing') === 'Staffing' && <><input className="input" type="number" min="1" aria-label="Positions requested" value={draft.positions} onChange={event => changeRequirementDraft(requirement, { positions: Number(event.target.value) })} /><input className="input" aria-label="Experience range" value={draft.experienceRange} placeholder="Experience range" onChange={event => changeRequirementDraft(requirement, { experienceRange: event.target.value })} /><input className="input" aria-label="Work location" value={draft.workLocation} placeholder="Work location" onChange={event => changeRequirementDraft(requirement, { workLocation: event.target.value })} />{draft.engagementType === 'Contract' && <><input className="input" type="number" min="0.01" aria-label="Monthly bill rate in INR" value={draft.monthlyBillRate} onChange={event => changeRequirementDraft(requirement, { monthlyBillRate: Number(event.target.value) })} /><input className="input" type="number" min="1" aria-label="Contract duration in months" value={draft.durationMonths} onChange={event => changeRequirementDraft(requirement, { durationMonths: Number(event.target.value) })} /></>}{draft.engagementType === 'Permanent hire' && <input className="input" type="number" min="0.01" aria-label="Fee per hire in INR" value={draft.feePerHire} onChange={event => changeRequirementDraft(requirement, { feePerHire: Number(event.target.value) })} />}{draft.engagementType === 'Project/RPO' && <input className="input" type="number" min="0.01" aria-label="Total project value in INR" value={draft.projectValue} onChange={event => changeRequirementDraft(requirement, { projectValue: Number(event.target.value) })} />}{role !== 'User' && <input className="input" type="number" min="0" max="100" aria-label="Expected margin percent" value={draft.expectedMarginPercent} onChange={event => changeRequirementDraft(requirement, { expectedMarginPercent: Number(event.target.value) })} />}</>}{draft.requirementType === 'Business' && <><textarea className="input sm:col-span-2" aria-label="Business needs" placeholder="Business needs" value={draft.businessNeeds || ''} onChange={event => changeRequirementDraft(requirement, { businessNeeds: event.target.value })} /><textarea className="input sm:col-span-2" aria-label="Commercial expectations" placeholder="Commercial expectations" value={draft.commercialExpectations || ''} onChange={event => changeRequirementDraft(requirement, { commercialExpectations: event.target.value })} /></>}{draft.requirementType === 'Technical' && <><input className="input sm:col-span-2" aria-label="Technology stack" placeholder="Technology stack, comma separated" value={(draft.technicalStack || []).join(', ')} onChange={event => changeRequirementDraft(requirement, { technicalStack: event.target.value.split(',').map(value => value.trim()).filter(Boolean) })} /><textarea className="input sm:col-span-2" aria-label="Technical specifications" placeholder="Technical specifications" value={draft.technicalSpecifications || ''} onChange={event => changeRequirementDraft(requirement, { technicalSpecifications: event.target.value })} /><textarea className="input sm:col-span-2" aria-label="Technical deliverables" placeholder="Technical deliverables" value={draft.technicalDeliverables || ''} onChange={event => changeRequirementDraft(requirement, { technicalDeliverables: event.target.value })} /></> }<textarea className="input sm:col-span-2" maxLength={250} aria-label="Requirement summary" value={draft.summary} onChange={event => changeRequirementDraft(requirement, { summary: event.target.value })} /><button className="btn sm:col-span-2" type="button" onClick={() => void saveRequirement(requirement)}>Save requirement changes</button></div>; })()}</>}
             <div className="space-y-2">{(requirement.positionsData || []).map((position, index) => { const edit = positionDrafts[position.id] || position; return <div className="rounded-lg border p-2" key={position.id}><div className="text-xs font-semibold">Position {index + 1} · {edit.status}</div>{canEdit && <div className="mt-2 grid grid-cols-2 gap-2"><input className="input" placeholder="Candidate" value={edit.candidateName} onChange={event => editPosition(position, { candidateName: event.target.value })} /><FancySelect className="input" value={edit.status} onChange={event => editPosition(position, { status: event.target.value as PositionStatus })}>{positionStatuses.map(value => <option key={value}>{value}</option>)}</FancySelect>{edit.status === 'Joined' && <><input className="input" type="date" aria-label="Joining date" value={edit.joiningDate} onChange={event => editPosition(position, { joiningDate: event.target.value })} /><input className="input" type="number" min="0" aria-label="Actual rate or fee in INR" placeholder="Actual rate / fee (INR)" value={edit.actualRateOrFee || ''} onChange={event => editPosition(position, { actualRateOrFee: Number(event.target.value) })} />{role !== 'User' && <input className="input col-span-2" type="number" min="0" max="100" aria-label="Actual margin percent" placeholder="Actual margin %" value={edit.actualMarginPercent || ''} onChange={event => editPosition(position, { actualMarginPercent: Number(event.target.value) })} />}</>}<button className="btn col-span-2" disabled={!positionDrafts[position.id]} onClick={() => updatePosition(requirement, index, edit)}>Save position details</button></div>}</div>; })}</div>
             {requirement.requirementType === 'Staffing' && <RequirementCandidates requirementId={requirement.id}/>}
           </div></section></div>, document.body)}
         </article>;
-      })}{items.length === 0 && <div className="requirement-empty"><Inbox size={32} aria-hidden="true"/><span>No requirements here yet</span></div>}</div></section>;
-    })}</div>
+      })}{filteredRequirements.length === 0 && <div className="requirement-empty"><Inbox size={32} aria-hidden="true"/><span>No requirements match these filters.</span></div>}</div></div>
+    </section>
 
     {activeFlow === 'Staffing' && <section className="requirement-table-section"><div className="requirement-table-heading"><div><div className="import-eyebrow">STAKEHOLDER SCORECARD</div><h2>Requirement value and fulfilment</h2></div></div><div className="card overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-muted border-b"><th className="p-3">Stakeholder</th><th className="p-3">Account</th><th className="p-3">Potential revenue</th><th className="p-3">Positions</th><th className="p-3">Joined</th><th className="p-3">Fill rate</th><th className="p-3">Realised revenue</th></tr></thead><tbody>{stakeholders.map(row => <tr className="border-b" key={row.contact.id}><td className="p-3 font-semibold">{row.contact.fullName}</td><td className="p-3">{row.contact.account}</td><td className="p-3">{money(row.potential)}</td><td className="p-3">{row.requested}</td><td className="p-3">{row.joined}</td><td className="p-3">{row.requested ? Math.round(row.joined / row.requested * 100) : 0}%</td><td className="p-3">{money(row.realised)}</td></tr>)}</tbody></table></div><p className="mt-2 text-xs text-muted">This demo stores these entries in this browser only. Margin defaults, currency rules, and annual targets still need BD approval.</p></section>}
   </div>;
